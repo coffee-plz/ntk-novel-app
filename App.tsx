@@ -22,13 +22,11 @@ const EXTRACT_COOKIE_JS = `
 
 export default function App() {
   const webviewRef = useRef<WebView>(null)
-  const [ready, setReady] = useState(false)
+  const [step, setStep] = useState<'auth' | 'list' | 'loading'>('auth')
   const [novels, setNovels] = useState<Novel[]>([])
-  const [loading, setLoading] = useState(false)
-  const [cookieStr, setCookieStr] = useState('')
 
   const fetchNovels = async (cookie: string) => {
-    setLoading(true)
+    setStep('loading')
     try {
       const res = await fetch(`${BASE}/api/novel-list?page=1&pageSize=20`, {
         headers: {
@@ -39,35 +37,36 @@ export default function App() {
       })
       const data = await res.json()
       setNovels(data.novels)
+      setStep('list')
     } catch (e) {
       console.log('fetch 에러:', e)
+      setStep('auth')
     }
-    setLoading(false)
   }
 
   const onMessage = async (event: any) => {
     const cookie = event.nativeEvent.data
+    console.log('쿠키:', cookie)
     if (cookie && cookie.includes('cf_clearance')) {
-      setCookieStr(cookie)
-      setReady(true)
       await fetchNovels(cookie)
     }
   }
 
   const onNavigationStateChange = (navState: any) => {
-    if (navState.title && !navState.title.includes('Just a moment')) {
+    console.log('타이틀:', navState.title)
+    if (navState.title && !navState.title.includes('Just a moment') && !navState.title.includes('잠시만')) {
       webviewRef.current?.injectJavaScript(EXTRACT_COOKIE_JS)
     }
   }
 
-  if (!ready) {
+  if (step === 'auth') {
     return (
       <View style={styles.container}>
-        <Text style={styles.loadingText}>인증 중...</Text>
+        <StatusBar style="auto" />
         <WebView
           ref={webviewRef}
           source={{ uri: `${BASE}/novel` }}
-          style={styles.hidden}
+          style={styles.webview}
           javaScriptEnabled={true}
           domStorageEnabled={true}
           sharedCookiesEnabled={true}
@@ -81,25 +80,30 @@ export default function App() {
     )
   }
 
+  if (step === 'loading') {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator size="large" />
+        <Text style={{ marginTop: 12, color: '#666' }}>소설 목록 불러오는 중...</Text>
+      </View>
+    )
+  }
+
   return (
     <View style={styles.container}>
       <StatusBar style="auto" />
       <Text style={styles.title}>📚 NTK 소설</Text>
-      {loading ? (
-        <ActivityIndicator size="large" />
-      ) : (
-        <FlatList
-          data={novels}
-          keyExtractor={item => item.id}
-          renderItem={({ item }) => (
-            <TouchableOpacity style={styles.card}>
-              <Text style={styles.novelTitle}>{item.title}</Text>
-              <Text style={styles.novelAuthor}>{item.author}</Text>
-              <Text style={styles.novelGenre}>{item.genre} · {item.episodeCount}화</Text>
-            </TouchableOpacity>
-          )}
-        />
-      )}
+      <FlatList
+        data={novels}
+        keyExtractor={item => item.id}
+        renderItem={({ item }) => (
+          <TouchableOpacity style={styles.card}>
+            <Text style={styles.novelTitle}>{item.title}</Text>
+            <Text style={styles.novelAuthor}>{item.author}</Text>
+            <Text style={styles.novelGenre}>{item.genre} · {item.episodeCount}화</Text>
+          </TouchableOpacity>
+        )}
+      />
     </View>
   )
 }
@@ -107,24 +111,21 @@ export default function App() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    paddingTop: 60,
-    paddingHorizontal: 16,
     backgroundColor: '#fff',
   },
-  hidden: {
-    width: 0,
-    height: 0,
+  webview: {
+    flex: 1,
   },
-  loadingText: {
-    textAlign: 'center',
-    marginTop: 100,
-    fontSize: 16,
-    color: '#666',
+  center: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   title: {
     fontSize: 24,
     fontWeight: 'bold',
-    marginBottom: 16,
+    margin: 16,
+    marginTop: 60,
   },
   card: {
     padding: 16,
