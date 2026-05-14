@@ -24,8 +24,11 @@ export default function App() {
   const webviewRef = useRef<WebView>(null)
   const [step, setStep] = useState<'auth' | 'list' | 'loading'>('auth')
   const [novels, setNovels] = useState<Novel[]>([])
+  const fetchedRef = useRef(false)
 
   const fetchNovels = async (cookie: string) => {
+    if (fetchedRef.current) return
+    fetchedRef.current = true
     setStep('loading')
     try {
       const res = await fetch(`${BASE}/api/novel-list?page=1&pageSize=20`, {
@@ -33,28 +36,35 @@ export default function App() {
           'Cookie': cookie,
           'Referer': `${BASE}/novel`,
           'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+          'Accept': 'application/json',
         },
       })
-      const data = await res.json()
+      const text = await res.text()
+      console.log('응답 앞부분:', text.substring(0, 200))
+      const data = JSON.parse(text)
       setNovels(data.novels)
       setStep('list')
     } catch (e) {
       console.log('fetch 에러:', e)
+      fetchedRef.current = false
       setStep('auth')
     }
   }
 
   const onMessage = async (event: any) => {
     const cookie = event.nativeEvent.data
-    console.log('쿠키:', cookie)
     if (cookie && cookie.length > 0) {
       await fetchNovels(cookie)
     }
   }
 
   const onNavigationStateChange = (navState: any) => {
-    console.log('타이틀:', navState.title)
-    if (navState.title && !navState.title.includes('Just a moment') && !navState.title.includes('잠시만')) {
+    if (
+      navState.title &&
+      !navState.title.includes('Just a moment') &&
+      !navState.title.includes('잠시만') &&
+      navState.url.includes('sbxh1.com')
+    ) {
       webviewRef.current?.injectJavaScript(EXTRACT_COOKIE_JS)
     }
   }
