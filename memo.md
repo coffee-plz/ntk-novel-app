@@ -1,1 +1,0 @@
-# ntk-novel-app
