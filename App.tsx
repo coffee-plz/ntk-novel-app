@@ -2,7 +2,6 @@ import { StatusBar } from 'expo-status-bar'
 import { StyleSheet, View, Text, FlatList, TouchableOpacity, ActivityIndicator } from 'react-native'
 import { WebView } from 'react-native-webview'
 import { useRef, useState } from 'react'
-import CookieManager from '@react-native-cookies/cookies'
 
 const BASE = 'https://sbxh1.com'
 
@@ -16,36 +15,48 @@ interface Novel {
   thumbnailUrl: string
 }
 
+const EXTRACT_COOKIE_JS = `
+  window.ReactNativeWebView.postMessage(document.cookie);
+  true;
+`
+
 export default function App() {
   const webviewRef = useRef<WebView>(null)
   const [ready, setReady] = useState(false)
   const [novels, setNovels] = useState<Novel[]>([])
   const [loading, setLoading] = useState(false)
+  const [cookieStr, setCookieStr] = useState('')
 
-  const fetchNovels = async () => {
+  const fetchNovels = async (cookie: string) => {
     setLoading(true)
-    const cookies = await CookieManager.get(BASE)
-    const cookieStr = Object.entries(cookies)
-      .map(([k, v]) => `${k}=${v.value}`)
-      .join('; ')
-
-    const res = await fetch(`${BASE}/api/novel-list?page=1&pageSize=20`, {
-      headers: {
-        'Cookie': cookieStr,
-        'Referer': `${BASE}/novel`,
-        'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
-      },
-    })
-    const data = await res.json()
-    setNovels(data.novels)
+    try {
+      const res = await fetch(`${BASE}/api/novel-list?page=1&pageSize=20`, {
+        headers: {
+          'Cookie': cookie,
+          'Referer': `${BASE}/novel`,
+          'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+        },
+      })
+      const data = await res.json()
+      setNovels(data.novels)
+    } catch (e) {
+      console.log('fetch 에러:', e)
+    }
     setLoading(false)
   }
 
-  // Cloudflare 통과 완료 감지
-  const onNavigationStateChange = async (navState: any) => {
-    if (navState.title && !navState.title.includes('Just a moment') && navState.url.includes('sbxh1.com')) {
+  const onMessage = async (event: any) => {
+    const cookie = event.nativeEvent.data
+    if (cookie && cookie.includes('cf_clearance')) {
+      setCookieStr(cookie)
       setReady(true)
-      await fetchNovels()
+      await fetchNovels(cookie)
+    }
+  }
+
+  const onNavigationStateChange = (navState: any) => {
+    if (navState.title && !navState.title.includes('Just a moment')) {
+      webviewRef.current?.injectJavaScript(EXTRACT_COOKIE_JS)
     }
   }
 
@@ -64,6 +75,7 @@ export default function App() {
           originWhitelist={['*']}
           userAgent="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
           onNavigationStateChange={onNavigationStateChange}
+          onMessage={onMessage}
         />
       </View>
     )
