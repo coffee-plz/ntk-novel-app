@@ -1,60 +1,93 @@
 import { StatusBar } from 'expo-status-bar'
-import { StyleSheet, View } from 'react-native'
+import { StyleSheet, View, Text, FlatList, TouchableOpacity, ActivityIndicator } from 'react-native'
 import { WebView } from 'react-native-webview'
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
+import CookieManager from '@react-native-cookies/cookies'
 
-const BYPASS_JS = `
-(function() {
-  function checkAndBypass() {
-    const title = document.title;
-    const body = document.body ? document.body.innerText : '';
-    if (
-      title.includes('Just a moment') ||
-      body.includes('Checking your browser') ||
-      body.includes('cf-browser-verification')
-    ) {
-      const form = document.querySelector('#challenge-form');
-      if (form) form.submit();
+const BASE = 'https://sbxh1.com'
 
-      const btn = document.querySelector('input[type=submit], button[type=submit]');
-      if (btn) btn.click();
-    }
-  }
-
-  checkAndBypass();
-  setInterval(checkAndBypass, 1000);
-})();
-true;
-`
+interface Novel {
+  id: string
+  title: string
+  author: string
+  status: string
+  episodeCount: number
+  genre: string
+  thumbnailUrl: string
+}
 
 export default function App() {
   const webviewRef = useRef<WebView>(null)
+  const [ready, setReady] = useState(false)
+  const [novels, setNovels] = useState<Novel[]>([])
+  const [loading, setLoading] = useState(false)
+
+  const fetchNovels = async () => {
+    setLoading(true)
+    const cookies = await CookieManager.get(BASE)
+    const cookieStr = Object.entries(cookies)
+      .map(([k, v]) => `${k}=${v.value}`)
+      .join('; ')
+
+    const res = await fetch(`${BASE}/api/novel-list?page=1&pageSize=20`, {
+      headers: {
+        'Cookie': cookieStr,
+        'Referer': `${BASE}/novel`,
+        'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
+      },
+    })
+    const data = await res.json()
+    setNovels(data.novels)
+    setLoading(false)
+  }
+
+  // Cloudflare 통과 완료 감지
+  const onNavigationStateChange = async (navState: any) => {
+    if (navState.title && !navState.title.includes('Just a moment') && navState.url.includes('sbxh1.com')) {
+      setReady(true)
+      await fetchNovels()
+    }
+  }
+
+  if (!ready) {
+    return (
+      <View style={styles.container}>
+        <Text style={styles.loadingText}>인증 중...</Text>
+        <WebView
+          ref={webviewRef}
+          source={{ uri: `${BASE}/novel` }}
+          style={styles.hidden}
+          javaScriptEnabled={true}
+          domStorageEnabled={true}
+          sharedCookiesEnabled={true}
+          thirdPartyCookiesEnabled={true}
+          originWhitelist={['*']}
+          userAgent="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+          onNavigationStateChange={onNavigationStateChange}
+        />
+      </View>
+    )
+  }
 
   return (
     <View style={styles.container}>
       <StatusBar style="auto" />
-      <WebView
-        ref={webviewRef}
-        source={{ uri: 'https://sbxh1.com/novel' }}
-        style={styles.webview}
-        javaScriptEnabled={true}
-        domStorageEnabled={true}
-        sharedCookiesEnabled={true}
-        thirdPartyCookiesEnabled={true}
-        injectedJavaScript={BYPASS_JS}
-        userAgent="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-        onShouldStartLoadWithRequest={(request) => {
-          if (request.url.startsWith('about:')) return true
-          return true
-        }}
-        allowingReadAccessToURL="https://sbxh1.com"
-        originWhitelist={['*']}
-        mixedContentMode="always"
-        onNavigationStateChange={(navState) => {
-          console.log('현재 URL:', navState.url)
-          console.log('타이틀:', navState.title)
-        }}
-      />
+      <Text style={styles.title}>📚 NTK 소설</Text>
+      {loading ? (
+        <ActivityIndicator size="large" />
+      ) : (
+        <FlatList
+          data={novels}
+          keyExtractor={item => item.id}
+          renderItem={({ item }) => (
+            <TouchableOpacity style={styles.card}>
+              <Text style={styles.novelTitle}>{item.title}</Text>
+              <Text style={styles.novelAuthor}>{item.author}</Text>
+              <Text style={styles.novelGenre}>{item.genre} · {item.episodeCount}화</Text>
+            </TouchableOpacity>
+          )}
+        />
+      )}
     </View>
   )
 }
@@ -62,8 +95,42 @@ export default function App() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    paddingTop: 60,
+    paddingHorizontal: 16,
+    backgroundColor: '#fff',
   },
-  webview: {
-    flex: 1,
+  hidden: {
+    width: 0,
+    height: 0,
+  },
+  loadingText: {
+    textAlign: 'center',
+    marginTop: 100,
+    fontSize: 16,
+    color: '#666',
+  },
+  title: {
+    fontSize: 24,
+    fontWeight: 'bold',
+    marginBottom: 16,
+  },
+  card: {
+    padding: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#eee',
+  },
+  novelTitle: {
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
+  novelAuthor: {
+    fontSize: 14,
+    color: '#666',
+    marginTop: 2,
+  },
+  novelGenre: {
+    fontSize: 12,
+    color: '#999',
+    marginTop: 2,
   },
 })
