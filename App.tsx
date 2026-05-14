@@ -47,7 +47,7 @@ export default function App() {
   const onMessage = async (event: any) => {
     const cookie = event.nativeEvent.data
     console.log('쿠키:', cookie)
-    if (cookie && cookie.includes('cf_clearance')) {
+    if (cookie && cookie.length > 0) {
       await fetchNovels(cookie)
     }
   }
