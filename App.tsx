@@ -1,9 +1,20 @@
 cat > App.tsx << 'EOF'
 import { StatusBar } from 'expo-status-bar'
-import { StyleSheet, View } from 'react-native'
-import { WebView } from 'react-native-webview'
+import { StyleSheet, View, Platform } from 'react-native'
 
 export default function App() {
+  if (Platform.OS === 'web') {
+    return (
+      <View style={styles.container}>
+        <iframe
+          src="https://sbxh1.com/novel"
+          style={{ width: '100%', height: '100%', border: 'none' }}
+        />
+      </View>
+    )
+  }
+
+  const { WebView } = require('react-native-webview')
   return (
     <View style={styles.container}>
       <StatusBar style="auto" />
