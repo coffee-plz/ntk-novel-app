@@ -1,4 +1,3 @@
-cat > App.tsx << 'EOF'
 import { StatusBar } from 'expo-status-bar'
 import { StyleSheet, View, Platform } from 'react-native'
 
@@ -38,4 +37,3 @@ const styles = StyleSheet.create({
     flex: 1,
   },
 })
-EOF
