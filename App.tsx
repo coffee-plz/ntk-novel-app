@@ -23,14 +23,15 @@ interface Episode {
   href: string
 }
 
-const FETCH_NOVELS_JS = `
-(function( ) {
-  fetch('/api/novel-list?page=1&pageSize=20', {
+// 페이지 번호를 인자로 받는 소설 목록 호출 스크립트
+const makeFetchNovelsJS = (page: number ) => `
+(function() {
+  fetch('/api/novel-list?page=${page}&pageSize=20', {
     headers: { 'Accept': 'application/json' }
   })
   .then(r => r.json())
   .then(data => {
-    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'novels', data: data }));
+    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'novels', data: data, page: ${page} }));
   })
   .catch(e => {
     window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message }));
@@ -65,6 +66,7 @@ const makeFetchEpisodesJS = (novelId: string) => `
 true;
 `
 
+// 본문 추출 로직 강화: 여러 선택자를 시도하고 텍스트를 정제합니다.
 const makeFetchReaderJS = (href: string) => `
 (function() {
   fetch('${href}')
@@ -72,8 +74,25 @@ const makeFetchReaderJS = (href: string) => `
   .then(html => {
     var parser = new DOMParser();
     var doc = parser.parseFromString(html, 'text/html');
-    var content = doc.querySelector('.novel-epub-rendered');
-    var text = content ? content.innerText : '본문을 불러올 수 없어요';
+    
+    // 본문이 들어있을 법한 여러 선택자들을 시to
+    var contentSelectors = ['.novel-epub-rendered', '#novel_content', '.view-content', '.content', 'article'];
+    var content = null;
+    for (var selector of contentSelectors) {
+      content = doc.querySelector(selector);
+      if (content && content.innerText.trim().length > 10) break;
+    }
+
+    var text = '';
+    if (content) {
+      // 불필요한 태그(광고, 버튼 등) 제거
+      var extras = content.querySelectorAll('script, style, button, .ad-container');
+      extras.forEach(el => el.remove());
+      text = content.innerText.trim();
+    } else {
+      text = '본문을 찾을 수 없습니다. (HTML 구조가 변경되었을 수 있습니다)';
+    }
+    
     window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: text }));
   })
   .catch(e => {
@@ -87,7 +106,12 @@ export default function App() {
   const webviewRef = useRef<WebView>(null)
   const [step, setStep] = useState<'auth' | 'list' | 'loading' | 'episodes' | 'reader'>('auth')
   const [showChallenge, setShowChallenge] = useState(false)
+  
+  // 소설 목록 관련 상태
   const [novels, setNovels] = useState<Novel[]>([])
+  const [page, setPage] = useState(1)
+  const [isMoreLoading, setIsMoreLoading] = useState(false)
+  
   const [selectedNovel, setSelectedNovel] = useState<Novel | null>(null)
   const [episodes, setEpisodes] = useState<Episode[]>([])
   const [selectedEpisode, setSelectedEpisode] = useState<Episode | null>(null)
@@ -98,7 +122,13 @@ export default function App() {
     try {
       const msg = JSON.parse(event.nativeEvent.data)
       if (msg.type === 'novels') {
-        setNovels(msg.data.novels)
+        if (msg.page === 1) {
+          setNovels(msg.data.novels)
+        } else {
+          setNovels(prev => [...prev, ...msg.data.novels])
+        }
+        setPage(msg.page)
+        setIsMoreLoading(false)
         setStep('list')
       } else if (msg.type === 'episodes') {
         setEpisodes(msg.data)
@@ -108,6 +138,7 @@ export default function App() {
         setStep('reader')
       } else if (msg.type === 'error') {
         console.log('에러:', msg.message)
+        setIsMoreLoading(false)
       }
     } catch (e) {
       console.log('메시지 파싱 에러:', e)
@@ -115,7 +146,6 @@ export default function App() {
   }
 
   const onNavigationStateChange = (navState: any) => {
-    // Cloudflare 인증 페이지 여부 확인
     const isChallenge =
       navState.title?.includes('Just a moment') ||
       navState.title?.includes('잠시만') ||
@@ -123,7 +153,6 @@ export default function App() {
 
     setShowChallenge(isChallenge)
 
-    // 인증이 완료되었고, 아직 목록을 불러오지 않았다면 실행
     if (
       !fetchedRef.current &&
       navState.title &&
@@ -132,8 +161,15 @@ export default function App() {
       !navState.url.includes('challenges')
     ) {
       fetchedRef.current = true
-      webviewRef.current?.injectJavaScript(FETCH_NOVELS_JS)
+      webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1))
     }
+  }
+
+  // 다음 페이지 소설 불러오기
+  const loadMoreNovels = () => {
+    if (isMoreLoading || step !== 'list') return
+    setIsMoreLoading(true)
+    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(page + 1))
   }
 
   const fetchEpisodes = (novel: Novel) => {
@@ -152,7 +188,6 @@ export default function App() {
     <SafeAreaView style={styles.container}>
       <StatusBar style="auto" />
 
-      {/* Cloudflare 인증용 WebView - 인증 필요 시에만 화면을 덮음 */}
       <View style={showChallenge ? styles.webviewVisible : styles.webviewHidden}>
         {showChallenge && (
           <View style={styles.challengeHeader}>
@@ -174,7 +209,6 @@ export default function App() {
         />
       </View>
 
-      {/* 메인 앱 UI */}
       {!showChallenge && (
         <View style={styles.container}>
           {step === 'auth' && (
@@ -208,23 +242,16 @@ export default function App() {
                 <Text style={styles.backText}>← 소설 목록</Text>
               </TouchableOpacity>
               <Text style={styles.title}>{selectedNovel.title}</Text>
-              {episodes.length === 0 ? (
-                <Text style={{ padding: 16, color: '#999' }}>에피소드를 불러올 수 없어요</Text>
-              ) : (
-                <FlatList
-                  data={episodes}
-                  keyExtractor={item => item.id}
-                  renderItem={({ item }) => (
-                    <TouchableOpacity
-                      style={styles.card}
-                      onPress={() => openReader(item)}
-                    >
-                      <Text style={styles.novelTitle}>{item.num} {item.title}</Text>
-                      <Text style={styles.novelAuthor}>{item.date}</Text>
-                    </TouchableOpacity>
-                  )}
-                />
-              )}
+              <FlatList
+                data={episodes}
+                keyExtractor={item => item.id}
+                renderItem={({ item }) => (
+                  <TouchableOpacity style={styles.card} onPress={() => openReader(item)}>
+                    <Text style={styles.novelTitle}>{item.num} {item.title}</Text>
+                    <Text style={styles.novelAuthor}>{item.date}</Text>
+                  </TouchableOpacity>
+                )}
+              />
             </View>
           )}
 
@@ -233,7 +260,7 @@ export default function App() {
               <Text style={styles.title}>📚 NTK 소설</Text>
               <FlatList
                 data={novels}
-                keyExtractor={item => item.id}
+                keyExtractor={(item, index) => item.id + index}
                 renderItem={({ item }) => (
                   <TouchableOpacity style={styles.card} onPress={() => fetchEpisodes(item)}>
                     <Text style={styles.novelTitle}>{item.title}</Text>
@@ -241,6 +268,9 @@ export default function App() {
                     <Text style={styles.novelGenre}>{item.genre} · {item.episodeCount}화</Text>
                   </TouchableOpacity>
                 )}
+                onEndReached={loadMoreNovels}
+                onEndReachedThreshold={0.5}
+                ListFooterComponent={isMoreLoading ? <ActivityIndicator style={{ margin: 20 }} /> : null}
               />
             </View>
           )}
@@ -251,87 +281,21 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#fff',
-  },
-  webview: {
-    flex: 1,
-  },
-  // 인증 필요 시 전체 화면 표시
-  webviewVisible: {
-    ...StyleSheet.absoluteFillObject,
-    zIndex: 999,
-    backgroundColor: '#fff',
-  },
-  // 평소에는 숨김
-  webviewHidden: {
-    width: 0,
-    height: 0,
-    position: 'absolute',
-    opacity: 0,
-  },
-  challengeHeader: {
-    padding: 20,
-    backgroundColor: '#f8f9fa',
-    alignItems: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: '#ddd',
-    paddingTop: 50,
-  },
-  challengeHeaderText: {
-    fontSize: 14,
-    color: '#d32f2f',
-    fontWeight: 'bold',
-    textAlign: 'center',
-  },
-  center: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  title: {
-    fontSize: 22,
-    fontWeight: 'bold',
-    margin: 16,
-  },
-  backBtn: {
-    paddingHorizontal: 16,
-    paddingBottom: 8,
-  },
-  backText: {
-    fontSize: 16,
-    color: '#007AFF',
-  },
-  card: {
-    padding: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: '#eee',
-  },
-  novelTitle: {
-    fontSize: 16,
-    fontWeight: 'bold',
-  },
-  novelAuthor: {
-    fontSize: 14,
-    color: '#666',
-    marginTop: 2,
-  },
-  novelGenre: {
-    fontSize: 12,
-    color: '#999',
-    marginTop: 2,
-  },
-  readerScroll: {
-    flex: 1,
-  },
-  readerContent: {
-    padding: 20,
-    paddingBottom: 60,
-  },
-  readerText: {
-    fontSize: 16,
-    lineHeight: 28,
-    color: '#222',
-  },
+  container: { flex: 1, backgroundColor: '#fff' },
+  webview: { flex: 1 },
+  webviewVisible: { ...StyleSheet.absoluteFillObject, zIndex: 999, backgroundColor: '#fff' },
+  webviewHidden: { width: 0, height: 0, position: 'absolute', opacity: 0 },
+  challengeHeader: { padding: 20, backgroundColor: '#f8f9fa', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#ddd', paddingTop: 50 },
+  challengeHeaderText: { fontSize: 14, color: '#d32f2f', fontWeight: 'bold', textAlign: 'center' },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  title: { fontSize: 22, fontWeight: 'bold', margin: 16 },
+  backBtn: { paddingHorizontal: 16, paddingBottom: 8 },
+  backText: { fontSize: 16, color: '#007AFF' },
+  card: { padding: 16, borderBottomWidth: 1, borderBottomColor: '#eee' },
+  novelTitle: { fontSize: 16, fontWeight: 'bold' },
+  novelAuthor: { fontSize: 14, color: '#666', marginTop: 2 },
+  novelGenre: { fontSize: 12, color: '#999', marginTop: 2 },
+  readerScroll: { flex: 1 },
+  readerContent: { padding: 20, paddingBottom: 60 },
+  readerText: { fontSize: 16, lineHeight: 28, color: '#222' },
 })
