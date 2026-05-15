@@ -42,51 +42,62 @@ const makeFetchEpisodesJS = (novelId: string) => `
 true;
 `
 
-// Shadow DOM 내부까지 샅샅이 뒤져서 가장 긴 본문 텍스트를 찾아내는 스크립트
-const EXTRACT_DEEP_CONTENT_JS = `
+// 지능형 본문 추출 스크립트
+const EXTRACT_SMART_CONTENT_JS = `
 (function() {
   var checkCount = 0;
   var timer = setInterval(function() {
-    function findLongestText(root) {
-      var longest = "";
-      
-      // 1. 현재 루트(document 또는 shadowRoot) 내의 모든 요소 탐색
-      var allElements = root.querySelectorAll('*');
-      for (var el of allElements) {
-        // 툴바나 설정창은 제외
-        if (el.classList && (el.classList.contains('viewer-toolbar') || el.classList.contains('viewer-settings'))) continue;
-        
-        // 직접적인 텍스트 확인
-        var txt = el.innerText ? el.innerText.trim() : "";
-        
-        // '글자16px' 등이 포함된 짧은 텍스트는 본문이 아님
-        if (txt.includes('글자16px') && txt.length < 1000) txt = "";
-        if (txt.includes('불러오는 중') && txt.length < 1000) txt = "";
-        
-        if (txt.length > longest.length) longest = txt;
+    var bestText = "";
+    var maxScore = 0;
 
-        // 2. 자식 요소에 Shadow Root가 있다면 재귀적으로 탐색
+    function scan(root) {
+      var elements = root.querySelectorAll('*');
+      for (var i = 0; i < elements.length; i++) {
+        var el = elements[i];
+        
+        // 1. UI 요소 제외 (클래스명 기반)
+        var cls = (el.className || "").toString().toLowerCase();
+        if (cls.includes('toolbar') || cls.includes('setting') || cls.includes('nav') || cls.includes('footer')) continue;
+
+        // 2. 텍스트 및 구조 분석
+        var text = (el.innerText || "").trim();
+        if (text.length > 100) {
+          // 점수 계산: 글자 수 + (단락 수 * 100) + (줄바꿈 수 * 50)
+          var pCount = el.querySelectorAll('p').length;
+          var brCount = (el.innerHTML || "").split(/<br\\s*\\/?>/i).length - 1;
+          var score = text.length + (pCount * 100) + (brCount * 50);
+          
+          // 3. 네거티브 필터링 (UI 문구 포함 시 점수 삭감)
+          if (text.includes('글자16px') || text.includes('불러오는 중') || text.includes('폰트')) {
+            score -= 20000;
+          }
+
+          if (score > maxScore) {
+            maxScore = score;
+            bestText = text;
+          }
+        }
+
+        // 4. Shadow DOM 재귀 탐색
         if (el.shadowRoot) {
-          var shadowTxt = findLongestText(el.shadowRoot);
-          if (shadowTxt.length > longest.length) longest = shadowTxt;
+          scan(el.shadowRoot);
         }
       }
-      return longest;
     }
 
-    var result = findLongestText(document.body);
+    scan(document.body);
 
-    // 본문으로 볼 수 있는 충분한 길이(500자 이상)가 확보되면 전송
-    if (result.length > 500 || checkCount > 30) {
+    // 충분한 점수(본문으로 확신할 수 있는 수준)를 얻었거나 시간이 다 됐을 때 전송
+    if (maxScore > 1000 || checkCount > 25) {
       clearInterval(timer);
-      if (result.length > 500) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: result }));
+      if (bestText.length > 200) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: bestText }));
       } else {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: '본문을 찾을 수 없습니다. (추출된 길이: ' + result.length + ')' }));
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: '본문을 찾을 수 없습니다. (최고 점수: ' + maxScore + ')' }));
       }
     }
     checkCount++;
-  }, 500);
+  }, 400);
 })();
 true;
 `
@@ -132,9 +143,9 @@ export default function App() {
       webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1))
     }
 
-    // 본문 페이지 도달 시 딥 클리닝 추출 실행
+    // 본문 페이지 도달 시 스마트 추출 실행
     if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5) {
-      webviewRef.current?.injectJavaScript(EXTRACT_DEEP_CONTENT_JS)
+      webviewRef.current?.injectJavaScript(EXTRACT_SMART_CONTENT_JS)
     }
   }
 
@@ -152,7 +163,6 @@ export default function App() {
   const openReader = (episode: Episode) => {
     setSelectedEpisode(episode); setStep('loading')
     const targetUrl = episode.href.startsWith('http' ) ? episode.href : `${BASE}${episode.href}`
-    // WebView를 직접 이동시켜서 모든 JS와 Shadow DOM이 로드되게 합니다.
     webviewRef.current?.injectJavaScript(`window.location.href = "${targetUrl}";`)
   }
 
