@@ -1,5 +1,5 @@
 import { StatusBar } from 'expo-status-bar'
-import { StyleSheet, View, Text, FlatList, TouchableOpacity, ActivityIndicator } from 'react-native'
+import { StyleSheet, View, Text, FlatList, TouchableOpacity, ActivityIndicator, ScrollView } from 'react-native'
 import { WebView } from 'react-native-webview'
 import { useRef, useState } from 'react'
 
@@ -23,7 +23,6 @@ interface Episode {
   href: string
 }
 
-// WebView 안에서 API를 호출하고 결과를 postMessage로 전달
 const FETCH_NOVELS_JS = `
 (function() {
   fetch('/api/novel-list?page=1&pageSize=20', {
@@ -54,6 +53,24 @@ const makeFetchEpisodesJS = (novelId: string) => `
 true;
 `
 
+const makeFetchReaderJS = (href: string) => `
+(function() {
+  fetch('${href}')
+  .then(r => r.text())
+  .then(html => {
+    var parser = new DOMParser();
+    var doc = parser.parseFromString(html, 'text/html');
+    var content = doc.querySelector('.novel-epub-rendered');
+    var text = content ? content.innerText : '본문을 불러올 수 없어요';
+    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: text }));
+  })
+  .catch(e => {
+    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message }));
+  });
+})();
+true;
+`
+
 export default function App() {
   const webviewRef = useRef<WebView>(null)
   const [step, setStep] = useState<'auth' | 'list' | 'loading' | 'episodes' | 'reader'>('auth')
@@ -61,9 +78,9 @@ export default function App() {
   const [novels, setNovels] = useState<Novel[]>([])
   const [selectedNovel, setSelectedNovel] = useState<Novel | null>(null)
   const [episodes, setEpisodes] = useState<Episode[]>([])
-  const [readerUrl, setReaderUrl] = useState('')
+  const [selectedEpisode, setSelectedEpisode] = useState<Episode | null>(null)
+  const [readerText, setReaderText] = useState('')
   const fetchedRef = useRef(false)
-  const pendingNovelRef = useRef<Novel | null>(null)
 
   const parseEpisodes = (html: string): Episode[] => {
     const eps: Episode[] = []
@@ -84,16 +101,16 @@ export default function App() {
   const onMessage = (event: any) => {
     try {
       const msg = JSON.parse(event.nativeEvent.data)
-      console.log('메시지 타입:', msg.type)
-
       if (msg.type === 'novels') {
         setNovels(msg.data.novels)
         setStep('list')
       } else if (msg.type === 'html') {
         const eps = parseEpisodes(msg.html)
-        console.log('파싱된 에피소드 수:', eps.length)
         setEpisodes(eps)
         setStep('episodes')
+      } else if (msg.type === 'reader') {
+        setReaderText(msg.text)
+        setStep('reader')
       } else if (msg.type === 'error') {
         console.log('에러:', msg.message)
       }
@@ -103,7 +120,6 @@ export default function App() {
   }
 
   const onNavigationStateChange = (navState: any) => {
-    console.log('title:', navState.title, 'url:', navState.url)
     const isChallenge =
       navState.title?.includes('Just a moment') ||
       navState.title?.includes('잠시만')
@@ -117,24 +133,28 @@ export default function App() {
       navState.url.includes('sbxh1.com')
     ) {
       fetchedRef.current = true
-      console.log('소설 목록 fetch 시도')
       webviewRef.current?.injectJavaScript(FETCH_NOVELS_JS)
     }
   }
 
   const fetchEpisodes = (novel: Novel) => {
     setSelectedNovel(novel)
-    pendingNovelRef.current = novel
     setStep('loading')
     webviewRef.current?.injectJavaScript(makeFetchEpisodesJS(novel.id))
+  }
+
+  const openReader = (episode: Episode) => {
+    setSelectedEpisode(episode)
+    setStep('loading')
+    webviewRef.current?.injectJavaScript(makeFetchReaderJS(episode.href))
   }
 
   return (
     <View style={styles.container}>
       <StatusBar style="auto" />
 
-      {/* 인증용 WebView — 항상 존재 */}
-      <View style={step === 'auth' || step === 'list' || step === 'loading' || step === 'episodes' ? styles.webviewHidden : styles.hidden}>
+      {/* 인증용 WebView — 항상 숨김으로 유지 */}
+      <View style={styles.webviewHidden}>
         <WebView
           ref={webviewRef}
           source={{ uri: `${BASE}/novel` }}
@@ -148,13 +168,26 @@ export default function App() {
           onNavigationStateChange={onNavigationStateChange}
           onMessage={onMessage}
         />
-        {!showChallenge && (
+        {!showChallenge && step === 'auth' && (
           <View style={styles.overlay}>
             <ActivityIndicator size="large" />
             <Text style={{ marginTop: 12, color: '#666' }}>인증 중...</Text>
           </View>
         )}
       </View>
+
+      {step === 'auth' && (
+        <View style={styles.center}>
+          {showChallenge ? (
+            <Text style={{ color: '#666' }}>Cloudflare 인증이 필요해요</Text>
+          ) : (
+            <>
+              <ActivityIndicator size="large" />
+              <Text style={{ marginTop: 12, color: '#666' }}>인증 중...</Text>
+            </>
+          )}
+        </View>
+      )}
 
       {step === 'loading' && (
         <View style={styles.center}>
@@ -163,19 +196,14 @@ export default function App() {
         </View>
       )}
 
-      {step === 'reader' && (
-        <View style={styles.webview}>
+      {step === 'reader' && selectedNovel && selectedEpisode && (
+        <View style={styles.container}>
           <TouchableOpacity style={styles.backBtn} onPress={() => setStep('episodes')}>
-            <Text style={styles.backText}>← 목록으로</Text>
+            <Text style={styles.backText}>← {selectedEpisode.num}</Text>
           </TouchableOpacity>
-          <WebView
-            source={{ uri: `${BASE}${readerUrl}` }}
-            style={styles.webview}
-            javaScriptEnabled={true}
-            domStorageEnabled={true}
-            sharedCookiesEnabled={true}
-            userAgent="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-          />
+          <ScrollView style={styles.readerScroll} contentContainerStyle={styles.readerContent}>
+            <Text style={styles.readerText}>{readerText}</Text>
+          </ScrollView>
         </View>
       )}
 
@@ -194,10 +222,7 @@ export default function App() {
               renderItem={({ item }) => (
                 <TouchableOpacity
                   style={styles.card}
-                  onPress={() => {
-                    setReaderUrl(item.href)
-                    setStep('reader')
-                  }}
+                  onPress={() => openReader(item)}
                 >
                   <Text style={styles.novelTitle}>{item.num} {item.title}</Text>
                   <Text style={styles.novelAuthor}>{item.date}</Text>
@@ -237,11 +262,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   webviewHidden: {
-    width: 0,
-    height: 0,
-    position: 'absolute',
-  },
-  hidden: {
     width: 0,
     height: 0,
     position: 'absolute',
@@ -290,5 +310,17 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#999',
     marginTop: 2,
+  },
+  readerScroll: {
+    flex: 1,
+  },
+  readerContent: {
+    padding: 20,
+    paddingBottom: 60,
+  },
+  readerText: {
+    fontSize: 16,
+    lineHeight: 28,
+    color: '#222',
   },
 })
