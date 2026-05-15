@@ -24,7 +24,7 @@ interface Episode {
 }
 
 const FETCH_NOVELS_JS = `
-(function() {
+(function( ) {
   fetch('/api/novel-list?page=1&pageSize=20', {
     headers: { 'Accept': 'application/json' }
   })
@@ -44,7 +44,19 @@ const makeFetchEpisodesJS = (novelId: string) => `
   fetch('/novel/${novelId}')
   .then(r => r.text())
   .then(html => {
-    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'html', novelId: '${novelId}', html: html }));
+    var parser = new DOMParser();
+    var doc = parser.parseFromString(html, 'text/html');
+    var items = Array.from(doc.querySelectorAll('ul.novel-eps li[data-ep]')).map(li => {
+      var a = li.querySelector('a');
+      return {
+        id: li.getAttribute('data-ep'),
+        href: a ? a.getAttribute('href') : '',
+        num: li.querySelector('.ne-num')?.innerText.trim() || '',
+        title: li.querySelector('.ne-title')?.innerText.trim() || '',
+        date: li.querySelector('.ne-date')?.innerText.trim() || ''
+      };
+    });
+    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'episodes', data: items }));
   })
   .catch(e => {
     window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message }));
@@ -82,31 +94,15 @@ export default function App() {
   const [readerText, setReaderText] = useState('')
   const fetchedRef = useRef(false)
 
-  const parseEpisodes = (html: string): Episode[] => {
-    const eps: Episode[] = []
-    const liRegex = /<li[^>]*data-ep="(\d+)"[^>]*>[\s\S]*?<a[^>]*href="(\/novel\/[^"]+)"[\s\S]*?<span[^>]*ne-num[^>]*>([^<]+)<\/span>[\s\S]*?<span[^>]*ne-title[^>]*>([^<]+)<\/span>[\s\S]*?<span[^>]*ne-date[^>]*>([^<]+)<\/span>/g
-    let match
-    while ((match = liRegex.exec(html)) !== null) {
-      eps.push({
-        id: match[1],
-        href: match[2],
-        num: match[3].trim(),
-        title: match[4].trim(),
-        date: match[5].trim(),
-      })
-    }
-    return eps
-  }
-
   const onMessage = (event: any) => {
     try {
       const msg = JSON.parse(event.nativeEvent.data)
       if (msg.type === 'novels') {
         setNovels(msg.data.novels)
         setStep('list')
-      } else if (msg.type === 'html') {
-        const eps = parseEpisodes(msg.html)
-        setEpisodes(eps)
+      } else if (msg.type === 'episodes') {
+        // WebView에서 이미 파싱된 데이터를 보내주므로 바로 저장합니다.
+        setEpisodes(msg.data)
         setStep('episodes')
       } else if (msg.type === 'reader') {
         setReaderText(msg.text)
