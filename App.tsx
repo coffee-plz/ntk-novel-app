@@ -31,6 +31,7 @@ const EXTRACT_COOKIE_JS = `
 export default function App() {
   const webviewRef = useRef<WebView>(null)
   const [step, setStep] = useState<'auth' | 'list' | 'loading' | 'episodes' | 'reader'>('auth')
+  const [showChallenge, setShowChallenge] = useState(false)
   const [novels, setNovels] = useState<Novel[]>([])
   const [selectedNovel, setSelectedNovel] = useState<Novel | null>(null)
   const [episodes, setEpisodes] = useState<Episode[]>([])
@@ -101,11 +102,16 @@ export default function App() {
   }
 
   const onNavigationStateChange = (navState: any) => {
+    const isChallenge =
+      navState.title?.includes('Just a moment') ||
+      navState.title?.includes('잠시만')
+
+    setShowChallenge(isChallenge)
+
     if (
       !fetchedRef.current &&
       navState.title &&
-      !navState.title.includes('Just a moment') &&
-      !navState.title.includes('잠시만') &&
+      !isChallenge &&
       navState.url.includes('sbxh1.com')
     ) {
       webviewRef.current?.injectJavaScript(EXTRACT_COOKIE_JS)
@@ -116,7 +122,7 @@ export default function App() {
     <View style={styles.container}>
       <StatusBar style="auto" />
 
-      {/* 인증용 WebView — 항상 존재하지만 auth 단계에서만 보임 */}
+      {/* 인증용 WebView — auth 단계에서만 보임 */}
       <View style={step === 'auth' ? styles.webview : styles.hidden}>
         <WebView
           ref={webviewRef}
@@ -131,6 +137,13 @@ export default function App() {
           onNavigationStateChange={onNavigationStateChange}
           onMessage={onMessage}
         />
+        {/* Cloudflare 챌린지가 아닐 때만 오버레이 표시 */}
+        {!showChallenge && (
+          <View style={styles.overlay}>
+            <ActivityIndicator size="large" />
+            <Text style={{ marginTop: 12, color: '#666' }}>인증 중...</Text>
+          </View>
+        )}
       </View>
 
       {step === 'loading' && (
@@ -216,6 +229,12 @@ const styles = StyleSheet.create({
   hidden: {
     width: 0,
     height: 0,
+  },
+  overlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: '#fff',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   center: {
     flex: 1,
