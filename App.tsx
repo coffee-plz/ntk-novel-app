@@ -5,13 +5,8 @@ import { useRef, useState } from 'react'
 
 const BASE = 'https://sbxh1.com'
 
-interface Novel {
-  id: string; title: string; author: string; status: string; episodeCount: number; genre: string; thumbnailUrl: string;
-}
-
-interface Episode {
-  id: string; num: string; title: string; date: string; href: string;
-}
+interface Novel { id: string; title: string; author: string; status: string; episodeCount: number; genre: string; thumbnailUrl: string; }
+interface Episode { id: string; num: string; title: string; date: string; href: string; }
 
 const makeFetchNovelsJS = (page: number ) => `
 (function() {
@@ -47,42 +42,51 @@ const makeFetchEpisodesJS = (novelId: string) => `
 true;
 `
 
-// Shadow DOM 내부까지 탐색하여 본문을 추출하는 스크립트
-const EXTRACT_SHADOW_CONTENT_JS = `
+// Shadow DOM 내부까지 샅샅이 뒤져서 가장 긴 본문 텍스트를 찾아내는 스크립트
+const EXTRACT_DEEP_CONTENT_JS = `
 (function() {
   var checkCount = 0;
   var timer = setInterval(function() {
-    // 1. Shadow DOM을 가질 수 있는 후보 요소들을 찾습니다.
-    var hosts = document.querySelectorAll('.novel-epub-rendered, #novel_content, .view-content, div[class*="viewer"]');
-    var foundText = "";
-
-    for (var host of hosts) {
-      // Shadow Root가 있는지 확인하고 내부 텍스트 추출
-      var root = host.shadowRoot;
-      if (root) {
-        // Shadow Root 내부에서 실제 본문이 담긴 요소를 찾습니다.
-        var content = root.querySelector('.novel-epub-content') || root.querySelector('.content') || root;
-        foundText = content.innerText.trim();
-      } else {
-        // Shadow Root가 없다면 일반적인 방식으로 추출
-        foundText = host.innerText.trim();
-      }
+    function findLongestText(root) {
+      var longest = "";
       
-      // '불러오는 중'이 아니고 내용이 충분히 길면 성공으로 간주
-      if (foundText.length > 100 && !foundText.includes('불러오는 중')) break;
-      else foundText = "";
+      // 1. 현재 루트(document 또는 shadowRoot) 내의 모든 요소 탐색
+      var allElements = root.querySelectorAll('*');
+      for (var el of allElements) {
+        // 툴바나 설정창은 제외
+        if (el.classList && (el.classList.contains('viewer-toolbar') || el.classList.contains('viewer-settings'))) continue;
+        
+        // 직접적인 텍스트 확인
+        var txt = el.innerText ? el.innerText.trim() : "";
+        
+        // '글자16px' 등이 포함된 짧은 텍스트는 본문이 아님
+        if (txt.includes('글자16px') && txt.length < 1000) txt = "";
+        if (txt.includes('불러오는 중') && txt.length < 1000) txt = "";
+        
+        if (txt.length > longest.length) longest = txt;
+
+        // 2. 자식 요소에 Shadow Root가 있다면 재귀적으로 탐색
+        if (el.shadowRoot) {
+          var shadowTxt = findLongestText(el.shadowRoot);
+          if (shadowTxt.length > longest.length) longest = shadowTxt;
+        }
+      }
+      return longest;
     }
 
-    if (foundText || checkCount > 30) {
+    var result = findLongestText(document.body);
+
+    // 본문으로 볼 수 있는 충분한 길이(500자 이상)가 확보되면 전송
+    if (result.length > 500 || checkCount > 30) {
       clearInterval(timer);
-      if (foundText) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: foundText }));
+      if (result.length > 500) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: result }));
       } else {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: '본문을 찾을 수 없습니다.' }));
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: '본문을 찾을 수 없습니다. (추출된 길이: ' + result.length + ')' }));
       }
     }
     checkCount++;
-  }, 300);
+  }, 500);
 })();
 true;
 `
@@ -106,38 +110,31 @@ export default function App() {
       if (msg.type === 'novels') {
         if (msg.page === 1) setNovels(msg.data.novels)
         else setNovels(prev => [...prev, ...msg.data.novels])
-        setPage(msg.page)
-        setIsMoreLoading(false)
-        setStep('list')
+        setPage(msg.page); setIsMoreLoading(false); setStep('list')
       } else if (msg.type === 'episodes') {
-        setEpisodes(msg.data)
-        setStep('episodes')
+        setEpisodes(msg.data); setStep('episodes')
       } else if (msg.type === 'reader') {
-        setReaderText(msg.text)
-        setStep('reader')
+        setReaderText(msg.text); setStep('reader')
       } else if (msg.type === 'error') {
         console.log('에러:', msg.message)
         setIsMoreLoading(false)
         if (step === 'loading') setStep('episodes')
       }
-    } catch (e) {
-      console.log('메시지 파싱 에러:', e)
-    }
+    } catch (e) { console.log('메시지 파싱 에러:', e) }
   }
 
   const onNavigationStateChange = (navState: any) => {
     const isChallenge = navState.title?.includes('Just a moment') || navState.title?.includes('잠시만') || navState.url.includes('challenges.cloudflare.com')
     setShowChallenge(isChallenge)
 
-    // 초기 로드
     if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes('sbxh1.com') && !navState.url.includes('challenges')) {
       fetchedRef.current = true
       webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1))
     }
 
-    // 본문 페이지 도달 시 Shadow DOM 추출 실행
+    // 본문 페이지 도달 시 딥 클리닝 추출 실행
     if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5) {
-      webviewRef.current?.injectJavaScript(EXTRACT_SHADOW_CONTENT_JS)
+      webviewRef.current?.injectJavaScript(EXTRACT_DEEP_CONTENT_JS)
     }
   }
 
@@ -155,7 +152,7 @@ export default function App() {
   const openReader = (episode: Episode) => {
     setSelectedEpisode(episode); setStep('loading')
     const targetUrl = episode.href.startsWith('http' ) ? episode.href : `${BASE}${episode.href}`
-    // WebView를 직접 이동시켜서 Shadow DOM이 생성되도록 합니다.
+    // WebView를 직접 이동시켜서 모든 JS와 Shadow DOM이 로드되게 합니다.
     webviewRef.current?.injectJavaScript(`window.location.href = "${targetUrl}";`)
   }
 
