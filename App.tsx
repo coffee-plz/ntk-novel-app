@@ -1,17 +1,16 @@
 import { StatusBar } from 'expo-status-bar'
-import { StyleSheet, View, Text, FlatList, TouchableOpacity, ActivityIndicator, ScrollView, SafeAreaView, Image } from 'react-native'
+import { StyleSheet, View, Text, FlatList, TouchableOpacity, ActivityIndicator, ScrollView, SafeAreaView } from 'react-native'
 import { WebView } from 'react-native-webview'
 import { useRef, useState, useEffect } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 
-/** 1. 상수 및 인터페이스 정의 **/
 const BASE = 'https://sbxh1.com'
 
 interface Novel { id: string; title: string; author: string; status: string; episodeCount: number; genre: string; thumbnailUrl: string; }
 interface Episode { id: string; num: string; title: string; date: string; href: string; }
 interface NovelDetail { description: string; tags: string; thumbnail: string; }
 
-/** 2. 웹 주입 스크립트 (Helper JS) **/
+/** 웹 주입 스크립트 **/
 
 const INJECTED_BEFORE_CONTENT = `
 (function() {
@@ -34,6 +33,7 @@ const makeFetchNovelsJS = (page: number) => `
 true;
 `;
 
+// [수정됨] 상세 정보(줄거리, 장르) 추출 클래스명 최적화
 const makeFetchEpisodesJS = (novelId: string) => `
 (function() {
   fetch('/novel/${novelId}')
@@ -42,14 +42,12 @@ const makeFetchEpisodesJS = (novelId: string) => `
     var parser = new DOMParser();
     var doc = parser.parseFromString(html, 'text/html');
     
-    // 소설 상세 정보 추출
     var info = {
-      description: doc.querySelector('.novel-desc, .description')?.innerText.trim() || '줄거리 정보가 없습니다.',
-      thumbnail: doc.querySelector('.novel-info img, .thumbnail img')?.src || '',
-      tags: Array.from(doc.querySelectorAll('.novel-tags a, .genre-tags a')).map(a => a.innerText.trim()).join(', ')
+      description: doc.querySelector('.nd-desc')?.innerText.trim() || '줄거리 정보가 없습니다.',
+      thumbnail: doc.querySelector('.nd-summary img, .hero-v2-cover img')?.src || '',
+      tags: Array.from(doc.querySelectorAll('.hero-v2-tag')).map(a => a.innerText.trim()).join(' ')
     };
 
-    // 에피소드 목록 추출
     var items = Array.from(doc.querySelectorAll('ul.novel-eps li[data-ep]')).map(li => {
       var a = li.querySelector('a');
       return {
@@ -77,11 +75,6 @@ const EXTRACT_OPENED_SHADOW_JS = `
   var timer = setInterval(function() {
     var results = [];
     var ignoreTags = ['script', 'style', 'nav', 'header', 'footer', 'aside', 'button', 'form'];
-    function isHidden(el) {
-      if (el.nodeType !== Node.ELEMENT_NODE) return false;
-      var style = window.getComputedStyle(el);
-      return style.display === 'none' || style.visibility === 'hidden';
-    }
     function collect(root) {
       if (!root) return;
       var nodes = root.childNodes;
@@ -92,7 +85,7 @@ const EXTRACT_OPENED_SHADOW_JS = `
           if (t.length > 0) results.push(t);
         } else if (node.nodeType === Node.ELEMENT_NODE) {
           var tag = node.tagName.toLowerCase();
-          if (ignoreTags.indexOf(tag) !== -1 || isHidden(node)) continue;
+          if (ignoreTags.indexOf(tag) !== -1) continue;
           collect(node);
           if (node.shadowRoot) collect(node.shadowRoot);
         }
@@ -101,15 +94,11 @@ const EXTRACT_OPENED_SHADOW_JS = `
     var contentWrapper = document.querySelector('.novel-content, .ep-content, #viewer, article');
     collect(contentWrapper || document.body);
     var finalContent = results
-      .filter(t => !['글자', 'px', '설정', '목록', '테마', '이전화', '다음화'].some(w => t.includes(w)) && t.length > 1)
+      .filter(t => !['글자', 'px', '설정', '목록', '테마'].some(w => t.includes(w)) && t.length > 1)
       .join('\\n\\n');
     if (finalContent.length > 500 || checkCount > 30) {
       clearInterval(timer);
-      if (finalContent.length > 100) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: finalContent }));
-      } else {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: '본문을 찾을 수 없습니다.' }));
-      }
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: finalContent }));
     }
     checkCount++;
   }, 500);
@@ -117,7 +106,6 @@ const EXTRACT_OPENED_SHADOW_JS = `
 true;
 `;
 
-/** 3. 메인 App 컴포넌트 **/
 export default function App() {
   const webviewRef = useRef<WebView>(null)
   const [step, setStep] = useState<'auth' | 'list' | 'loading' | 'episodes' | 'reader'>('auth')
@@ -246,10 +234,13 @@ export default function App() {
                 <View style={styles.detailHeader}>
                   <Text style={styles.title}>{selectedNovel.title}</Text>
                   <Text style={styles.authorTag}>{selectedNovel.author} · {selectedNovel.genre}</Text>
+                  
                   {novelDetail && (
                     <View style={styles.infoBox}>
+                      {/* 줄거리 표시 */}
                       <Text style={styles.descriptionText}>{novelDetail.description}</Text>
-                      {novelDetail.tags ? <Text style={styles.tagsText}>🏷 {novelDetail.tags}</Text> : null}
+                      {/* 장르/태그 표시 */}
+                      {novelDetail.tags ? <Text style={styles.tagsText}>{novelDetail.tags}</Text> : null}
                     </View>
                   )}
                 </View>
@@ -301,8 +292,8 @@ const styles = StyleSheet.create({
   detailHeader: { padding: 16, backgroundColor: '#f9f9f9', borderBottomWidth: 1, borderBottomColor: '#eee' },
   authorTag: { fontSize: 14, color: '#666', marginBottom: 12 },
   infoBox: { backgroundColor: '#fff', padding: 12, borderRadius: 8, borderWidth: 1, borderColor: '#eee' },
-  descriptionText: { fontSize: 14, lineHeight: 20, color: '#444', marginBottom: 8 },
-  tagsText: { fontSize: 12, color: '#007AFF', fontWeight: '600' },
+  descriptionText: { fontSize: 14, lineHeight: 22, color: '#444', marginBottom: 10 },
+  tagsText: { fontSize: 13, color: '#007AFF', fontWeight: '600' },
   backBtn: { padding: 16 },
   backText: { fontSize: 16, color: '#007AFF' },
   card: { padding: 16, borderBottomWidth: 1, borderBottomColor: '#eee' },
@@ -311,7 +302,7 @@ const styles = StyleSheet.create({
   novelAuthor: { fontSize: 14, color: '#666', marginTop: 2 },
   readerScroll: { flex: 1 },
   readerContent: { padding: 20, paddingBottom: 60 },
-  readerText: { fontSize: 16, lineHeight: 28, color: '#222' },
+  readerText: { fontSize: 17, lineHeight: 28, color: '#222' },
   actionRow: { flexDirection: 'row', padding: 16, gap: 10 },
   actionButton: { flex: 1, backgroundColor: '#f0f0f0', paddingVertical: 12, borderRadius: 8, alignItems: 'center' },
   actionButtonText: { fontSize: 14, fontWeight: 'bold' },
