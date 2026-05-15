@@ -6,35 +6,19 @@ import { useRef, useState } from 'react'
 const BASE = 'https://sbxh1.com'
 
 interface Novel {
-  id: string
-  title: string
-  author: string
-  status: string
-  episodeCount: number
-  genre: string
-  thumbnailUrl: string
+  id: string; title: string; author: string; status: string; episodeCount: number; genre: string; thumbnailUrl: string;
 }
 
 interface Episode {
-  id: string
-  num: string
-  title: string
-  date: string
-  href: string
+  id: string; num: string; title: string; date: string; href: string;
 }
 
 const makeFetchNovelsJS = (page: number ) => `
 (function() {
-  fetch('/api/novel-list?page=${page}&pageSize=20', {
-    headers: { 'Accept': 'application/json' }
-  })
+  fetch('/api/novel-list?page=${page}&pageSize=20', { headers: { 'Accept': 'application/json' } })
   .then(r => r.json())
-  .then(data => {
-    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'novels', data: data, page: ${page} }));
-  })
-  .catch(e => {
-    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message }));
-  });
+  .then(data => { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'novels', data: data, page: ${page} })); })
+  .catch(e => { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message })); });
 })();
 true;
 `
@@ -58,55 +42,47 @@ const makeFetchEpisodesJS = (novelId: string) => `
     });
     window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'episodes', data: items }));
   })
-  .catch(e => {
-    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message }));
-  });
+  .catch(e => { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message })); });
 })();
 true;
 `
 
-const makeFetchReaderJS = (href: string) => `
+// Shadow DOM 내부까지 탐색하여 본문을 추출하는 스크립트
+const EXTRACT_SHADOW_CONTENT_JS = `
 (function() {
-  fetch('${href}')
-  .then(r => r.text())
-  .then(html => {
-    var parser = new DOMParser();
-    var doc = parser.parseFromString(html, 'text/html');
-    
-    // Next.js의 데이터를 담고 있는 스크립트 태그를 찾습니다.
-    var script = doc.querySelector('#__NEXT_DATA__');
-    var text = '';
+  var checkCount = 0;
+  var timer = setInterval(function() {
+    // 1. Shadow DOM을 가질 수 있는 후보 요소들을 찾습니다.
+    var hosts = document.querySelectorAll('.novel-epub-rendered, #novel_content, .view-content, div[class*="viewer"]');
+    var foundText = "";
 
-    if (script) {
-      try {
-        var jsonData = JSON.parse(script.textContent);
-        // JSON 구조 내에서 실제 소설 본문(content)을 추출합니다.
-        // 사이트 구조에 따라 props.pageProps.data.content 또는 유사한 경로에 위치합니다.
-        var pageProps = jsonData.props.pageProps;
-        var content = pageProps.episode?.content || pageProps.data?.content || '';
-        
-        if (content) {
-          // HTML 태그가 포함되어 있을 수 있으므로 임시 div를 만들어 텍스트만 추출합니다.
-          var tempDiv = document.createElement('div');
-          tempDiv.innerHTML = content;
-          text = tempDiv.innerText.trim();
-        } else {
-          text = '본문 데이터를 찾을 수 없습니다.';
-        }
-      } catch (e) {
-        text = '데이터 파싱 중 오류가 발생했습니다: ' + e.message;
+    for (var host of hosts) {
+      // Shadow Root가 있는지 확인하고 내부 텍스트 추출
+      var root = host.shadowRoot;
+      if (root) {
+        // Shadow Root 내부에서 실제 본문이 담긴 요소를 찾습니다.
+        var content = root.querySelector('.novel-epub-content') || root.querySelector('.content') || root;
+        foundText = content.innerText.trim();
+      } else {
+        // Shadow Root가 없다면 일반적인 방식으로 추출
+        foundText = host.innerText.trim();
       }
-    } else {
-      // 스크립트 태그가 없는 경우 기존 방식(DOM 추출) 시도
-      var container = doc.querySelector('.novel-epub-rendered') || doc.querySelector('.view-content');
-      text = container ? container.innerText.trim() : '본문을 불러올 수 없습니다.';
+      
+      // '불러오는 중'이 아니고 내용이 충분히 길면 성공으로 간주
+      if (foundText.length > 100 && !foundText.includes('불러오는 중')) break;
+      else foundText = "";
     }
 
-    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: text }));
-  })
-  .catch(e => {
-    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message }));
-  });
+    if (foundText || checkCount > 30) {
+      clearInterval(timer);
+      if (foundText) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: foundText }));
+      } else {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: '본문을 찾을 수 없습니다.' }));
+      }
+    }
+    checkCount++;
+  }, 300);
 })();
 true;
 `
@@ -115,11 +91,9 @@ export default function App() {
   const webviewRef = useRef<WebView>(null)
   const [step, setStep] = useState<'auth' | 'list' | 'loading' | 'episodes' | 'reader'>('auth')
   const [showChallenge, setShowChallenge] = useState(false)
-  
   const [novels, setNovels] = useState<Novel[]>([])
   const [page, setPage] = useState(1)
   const [isMoreLoading, setIsMoreLoading] = useState(false)
-  
   const [selectedNovel, setSelectedNovel] = useState<Novel | null>(null)
   const [episodes, setEpisodes] = useState<Episode[]>([])
   const [selectedEpisode, setSelectedEpisode] = useState<Episode | null>(null)
@@ -144,6 +118,7 @@ export default function App() {
       } else if (msg.type === 'error') {
         console.log('에러:', msg.message)
         setIsMoreLoading(false)
+        if (step === 'loading') setStep('episodes')
       }
     } catch (e) {
       console.log('메시지 파싱 에러:', e)
@@ -151,16 +126,18 @@ export default function App() {
   }
 
   const onNavigationStateChange = (navState: any) => {
-    const isChallenge =
-      navState.title?.includes('Just a moment') ||
-      navState.title?.includes('잠시만') ||
-      navState.url.includes('challenges.cloudflare.com')
-
+    const isChallenge = navState.title?.includes('Just a moment') || navState.title?.includes('잠시만') || navState.url.includes('challenges.cloudflare.com')
     setShowChallenge(isChallenge)
 
+    // 초기 로드
     if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes('sbxh1.com') && !navState.url.includes('challenges')) {
       fetchedRef.current = true
       webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1))
+    }
+
+    // 본문 페이지 도달 시 Shadow DOM 추출 실행
+    if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5) {
+      webviewRef.current?.injectJavaScript(EXTRACT_SHADOW_CONTENT_JS)
     }
   }
 
@@ -170,22 +147,21 @@ export default function App() {
     webviewRef.current?.injectJavaScript(makeFetchNovelsJS(page + 1))
   }
 
-  const fetchEpisodes = (novel) => {
-    setSelectedNovel(novel)
-    setStep('loading')
+  const fetchEpisodes = (novel: Novel) => {
+    setSelectedNovel(novel); setStep('loading')
     webviewRef.current?.injectJavaScript(makeFetchEpisodesJS(novel.id))
   }
 
-  const openReader = (episode) => {
-    setSelectedEpisode(episode)
-    setStep('loading')
-    webviewRef.current?.injectJavaScript(makeFetchReaderJS(episode.href))
+  const openReader = (episode: Episode) => {
+    setSelectedEpisode(episode); setStep('loading')
+    const targetUrl = episode.href.startsWith('http' ) ? episode.href : `${BASE}${episode.href}`
+    // WebView를 직접 이동시켜서 Shadow DOM이 생성되도록 합니다.
+    webviewRef.current?.injectJavaScript(`window.location.href = "${targetUrl}";`)
   }
 
   return (
     <SafeAreaView style={styles.container}>
       <StatusBar style="auto" />
-
       <View style={showChallenge ? styles.webviewVisible : styles.webviewHidden}>
         {showChallenge && (
           <View style={styles.challengeHeader}>
@@ -196,10 +172,7 @@ export default function App() {
           ref={webviewRef}
           source={{ uri: `${BASE}/novel` }}
           style={styles.webview}
-          javaScriptEnabled={true}
-          domStorageEnabled={true}
-          sharedCookiesEnabled={true}
-          thirdPartyCookiesEnabled={true}
+          javaScriptEnabled={true} domStorageEnabled={true} sharedCookiesEnabled={true} thirdPartyCookiesEnabled={true}
           originWhitelist={['*']}
           userAgent="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
           onNavigationStateChange={onNavigationStateChange}
@@ -209,67 +182,29 @@ export default function App() {
 
       {!showChallenge && (
         <View style={styles.container}>
-          {step === 'auth' && (
-            <View style={styles.center}>
-              <ActivityIndicator size="large" color="#007AFF" />
-              <Text style={{ marginTop: 12, color: '#666' }}>서버 연결 중...</Text>
-            </View>
-          )}
-
-          {step === 'loading' && (
-            <View style={styles.center}>
-              <ActivityIndicator size="large" color="#007AFF" />
-              <Text style={{ marginTop: 12, color: '#666' }}>데이터를 불러오는 중...</Text>
-            </View>
-          )}
-
+          {step === 'auth' && <View style={styles.center}><ActivityIndicator size="large" color="#007AFF" /><Text style={{ marginTop: 12 }}>서버 연결 중...</Text></View>}
+          {step === 'loading' && <View style={styles.center}><ActivityIndicator size="large" color="#007AFF" /><Text style={{ marginTop: 12 }}>데이터를 불러오는 중...</Text></View>}
           {step === 'reader' && selectedNovel && selectedEpisode && (
             <View style={styles.container}>
-              <TouchableOpacity style={styles.backBtn} onPress={() => setStep('episodes')}>
-                <Text style={styles.backText}>← {selectedEpisode.num}</Text>
-              </TouchableOpacity>
-              <ScrollView style={styles.readerScroll} contentContainerStyle={styles.readerContent}>
-                <Text style={styles.readerText}>{readerText}</Text>
-              </ScrollView>
+              <TouchableOpacity style={styles.backBtn} onPress={() => setStep('episodes')}><Text style={styles.backText}>← {selectedEpisode.num}</Text></TouchableOpacity>
+              <ScrollView style={styles.readerScroll} contentContainerStyle={styles.readerContent}><Text style={styles.readerText}>{readerText}</Text></ScrollView>
             </View>
           )}
-
           {step === 'episodes' && selectedNovel && (
             <View style={styles.container}>
-              <TouchableOpacity style={styles.backBtn} onPress={() => setStep('list')}>
-                <Text style={styles.backText}>← 소설 목록</Text>
-              </TouchableOpacity>
+              <TouchableOpacity style={styles.backBtn} onPress={() => setStep('list')}><Text style={styles.backText}>← 소설 목록</Text></TouchableOpacity>
               <Text style={styles.title}>{selectedNovel.title}</Text>
-              <FlatList
-                data={episodes}
-                keyExtractor={item => item.id}
-                renderItem={({ item }) => (
-                  <TouchableOpacity style={styles.card} onPress={() => openReader(item)}>
-                    <Text style={styles.novelTitle}>{item.num} {item.title}</Text>
-                    <Text style={styles.novelAuthor}>{item.date}</Text>
-                  </TouchableOpacity>
-                )}
-              />
+              <FlatList data={episodes} keyExtractor={item => item.id} renderItem={({ item }) => (
+                <TouchableOpacity style={styles.card} onPress={() => openReader(item)}><Text style={styles.novelTitle}>{item.num} {item.title}</Text><Text style={styles.novelAuthor}>{item.date}</Text></TouchableOpacity>
+              )} />
             </View>
           )}
-
           {step === 'list' && (
             <View style={styles.container}>
               <Text style={styles.title}>📚 NTK 소설</Text>
-              <FlatList
-                data={novels}
-                keyExtractor={(item, index) => item.id + index}
-                renderItem={({ item }) => (
-                  <TouchableOpacity style={styles.card} onPress={() => fetchEpisodes(item)}>
-                    <Text style={styles.novelTitle}>{item.title}</Text>
-                    <Text style={styles.novelAuthor}>{item.author}</Text>
-                    <Text style={styles.novelGenre}>{item.genre} · {item.episodeCount}화</Text>
-                  </TouchableOpacity>
-                )}
-                onEndReached={loadMoreNovels}
-                onEndReachedThreshold={0.5}
-                ListFooterComponent={isMoreLoading ? <ActivityIndicator style={{ margin: 20 }} /> : null}
-              />
+              <FlatList data={novels} keyExtractor={(item, index) => item.id + index} renderItem={({ item }) => (
+                <TouchableOpacity style={styles.card} onPress={() => fetchEpisodes(item)}><Text style={styles.novelTitle}>{item.title}</Text><Text style={styles.novelAuthor}>{item.author}</Text><Text style={styles.novelGenre}>{item.genre} · {item.episodeCount}화</Text></TouchableOpacity>
+              )} onEndReached={loadMoreNovels} onEndReachedThreshold={0.5} ListFooterComponent={isMoreLoading ? <ActivityIndicator style={{ margin: 20 }} /> : null} />
             </View>
           )}
         </View>
