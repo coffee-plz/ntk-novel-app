@@ -51,6 +51,7 @@ export default function App() {
         },
       })
       const text = await res.text()
+      console.log('API 응답 앞부분:', text.substring(0, 100))
       if (text.startsWith('<')) {
         fetchedRef.current = false
         return
@@ -59,6 +60,7 @@ export default function App() {
       setNovels(data.novels)
       setStep('list')
     } catch (e) {
+      console.log('fetchNovels 에러:', e)
       fetchedRef.current = false
     }
   }
@@ -89,12 +91,15 @@ export default function App() {
       setEpisodes(eps)
       setStep('episodes')
     } catch (e) {
+      console.log('에피소드 에러:', e)
       setStep('list')
     }
   }
 
   const onMessage = async (event: any) => {
     const cookie = event.nativeEvent.data
+    console.log('onMessage 호출됨, 쿠키 길이:', cookie?.length)
+    console.log('쿠키:', cookie)
     if (cookie && cookie.length > 0) {
       cookieRef.current = cookie
       await fetchNovels(cookie)
@@ -102,6 +107,7 @@ export default function App() {
   }
 
   const onNavigationStateChange = (navState: any) => {
+    console.log('navState title:', navState.title, 'url:', navState.url)
     const isChallenge =
       navState.title?.includes('Just a moment') ||
       navState.title?.includes('잠시만')
@@ -114,6 +120,7 @@ export default function App() {
       !isChallenge &&
       navState.url.includes('sbxh1.com')
     ) {
+      console.log('쿠키 추출 시도')
       webviewRef.current?.injectJavaScript(EXTRACT_COOKIE_JS)
     }
   }
@@ -137,7 +144,6 @@ export default function App() {
           onNavigationStateChange={onNavigationStateChange}
           onMessage={onMessage}
         />
-        {/* Cloudflare 챌린지가 아닐 때만 오버레이 표시 */}
         {!showChallenge && (
           <View style={styles.overlay}>
             <ActivityIndicator size="large" />
