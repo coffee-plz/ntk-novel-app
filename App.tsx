@@ -9,6 +9,16 @@ const BASE = 'https://sbxh1.com'
 interface Novel { id: string; title: string; author: string; status: string; episodeCount: number; genre: string; thumbnailUrl: string; }
 interface Episode { id: string; num: string; title: string; date: string; href: string; }
 interface NovelDetail { description: string; tags: string; thumbnail: string; }
+interface LibraryItem {
+  novel: Novel
+  lastEpisode?: Episode
+  lastReadAt: number
+  addedAt: number
+  readEpisodes: string[]
+  category: 'reading' | 'completed' | 'paused'
+}
+
+type MainTab = 'home' | 'library' | 'recent'
 type GenreState = 'none' | 'include' | 'exclude'
 
 const GENRES = [
@@ -158,17 +168,28 @@ export default function App() {
   const [novelDetail, setNovelDetail] = useState<NovelDetail | null>(null)
   const [selectedEpisode, setSelectedEpisode] = useState<Episode | null>(null)
   const [readerText, setReaderText] = useState('')
-  const [readHistory, setReadHistory] = useState<Record<string, Episode>>({})
+  const [mainTab, setMainTab] =
+  useState<MainTab>('home')
+  const [library, setLibrary] =
+  useState<Record<string, LibraryItem>>({})
   const fetchedRef = useRef(false)
 
   useEffect(() => {
-    (async () => {
-      try {
-        const saved = await AsyncStorage.getItem('novelReadHistory')
-        if (saved) setReadHistory(JSON.parse(saved))
-      } catch (e) { console.log(e) }
-    })()
-  }, [])
+  (async () => {
+    try {
+      const savedLibrary =
+        await AsyncStorage.getItem(
+          'novelLibrary'
+        )
+
+      if (savedLibrary) {
+        setLibrary(JSON.parse(savedLibrary))
+      }
+    } catch (e) {
+      console.log(e)
+    }
+  })()
+}, [])
 
   const reloadNovels = (status: string, states: Record<string, GenreState>, search: string) => {
     setNovels([])
@@ -211,16 +232,91 @@ export default function App() {
   }
 
   const clearGenres = () => {
+    const persistLibrary = async (
+  data: Record<string, LibraryItem>
+) => {
+  try {
+    await AsyncStorage.setItem(
+      'novelLibrary',
+      JSON.stringify(data)
+    )
+  } catch (e) {
+    console.log(e)
+  }
+}
+const addToLibrary = async (
+  novel: Novel
+) => {
+  try {
+    const updated = {
+      ...library,
+      [novel.id]: {
+        ...(library[novel.id] || {}),
+        novel,
+        addedAt:
+          library[novel.id]?.addedAt ||
+          Date.now(),
+        lastReadAt:
+          library[novel.id]
+            ?.lastReadAt || Date.now(),
+        readEpisodes:
+          library[novel.id]
+            ?.readEpisodes || [],
+        category:
+          library[novel.id]
+            ?.category || 'reading',
+      },
+    }
+
+    setLibrary(updated)
+
+    await persistLibrary(updated)
+  } catch (e) {
+    console.log(e)
+  }
+}
     setGenreStates({})
   }
 
-  const saveReadHistory = async (novelId: string, episode: Episode) => {
-    try {
-      const newHistory = { ...readHistory, [novelId]: episode }
-      setReadHistory(newHistory)
-      await AsyncStorage.setItem('novelReadHistory', JSON.stringify(newHistory))
-    } catch (e) { console.log(e) }
+  const updateReadingProgress = async (
+  novel: Novel,
+  episode: Episode
+) => {
+  try {
+    const existing = library[novel.id]
+
+    const alreadyRead =
+      existing?.readEpisodes?.includes(
+        episode.id
+      )
+
+    const updated = {
+      ...library,
+      [novel.id]: {
+        novel,
+        addedAt:
+          existing?.addedAt || Date.now(),
+        lastEpisode: episode,
+        lastReadAt: Date.now(),
+        readEpisodes: alreadyRead
+          ? existing.readEpisodes
+          : [
+              ...(existing?.readEpisodes ||
+                []),
+              episode.id,
+            ],
+        category:
+          existing?.category || 'reading',
+      },
+    }
+
+    setLibrary(updated)
+
+    await persistLibrary(updated)
+  } catch (e) {
+    console.log(e)
   }
+}
 
   const onMessage = (event: any) => {
     try {
@@ -286,7 +382,7 @@ export default function App() {
   }
 
   const openReader = (episode: Episode) => {
-    if (selectedNovel) saveReadHistory(selectedNovel.id, episode)
+    if (selectedNovel) updateReadingProgress(selectedNovel, episode)
     setSelectedEpisode(episode)
     setStep('loading')
     setReaderText('')
@@ -421,19 +517,44 @@ export default function App() {
                     </View>
                   )}
                 </View>
-                <View style={styles.actionRow}>
+                <View style={styles.actionRow}><TouchableOpacity
+  style={[
+    styles.libraryManageButton,
+    library[selectedNovel.id] &&
+      styles.libraryRemoveButton,
+  ]}
+  onPress={() => {
+    if (library[selectedNovel.id]) {
+      removeFromLibrary(
+        selectedNovel.id
+      )
+    } else {
+      addToLibrary(selectedNovel)
+    }
+  }}
+>
+  <Text
+    style={
+      styles.libraryManageButtonText
+    }
+  >
+    {library[selectedNovel.id]
+      ? '라이브러리 제거'
+      : '라이브러리 추가'}
+  </Text>
+</TouchableOpacity>
                   <TouchableOpacity style={styles.actionButton} onPress={() => openReader(episodes[episodes.length - 1])}>
                     <Text style={styles.actionButtonText}>1화부터</Text>
                   </TouchableOpacity>
-                  {readHistory[selectedNovel.id] && (
-                    <TouchableOpacity style={[styles.actionButton, styles.resumeButton]} onPress={() => openReader(readHistory[selectedNovel.id])}>
-                      <Text style={styles.resumeButtonText}>이어서 보기 ({readHistory[selectedNovel.id].num})</Text>
+                  {library[selectedNovel.id] && (
+                    <TouchableOpacity style={[styles.actionButton, styles.resumeButton]} onPress={() => openReader(library[selectedNovel.id].lastEpisode!)}>
+                      <Text style={styles.resumeButtonText}>이어서 보기 ({library[selectedNovel.id]?.lastEpisode?.num})</Text>
                     </TouchableOpacity>
                   )}
                 </View>
                 {episodes.map((item) => (
                   <TouchableOpacity key={item.id} style={styles.card} onPress={() => openReader(item)}>
-                    <Text style={[styles.novelTitle, readHistory[selectedNovel.id]?.id === item.id && styles.readNovelTitle]}>
+                    <Text style={[styles.novelTitle, library[selectedNovel.id]?.readEpisodes?.includes(item.id) && styles.readNovelTitle]}>
                       {item.num} {item.title}
                     </Text>
                     <Text style={styles.novelAuthor}>{item.date}</Text>
@@ -445,6 +566,70 @@ export default function App() {
 
           {step === 'list' && (
             <View style={styles.container}>
+              <View style={styles.mainTabRow}>
+  <TouchableOpacity
+    style={[
+      styles.mainTab,
+      mainTab === 'home' &&
+        styles.mainTabActive,
+    ]}
+    onPress={() =>
+      setMainTab('home')
+    }
+  >
+    <Text
+      style={[
+        styles.mainTabText,
+        mainTab === 'home' &&
+          styles.mainTabTextActive,
+      ]}
+    >
+      홈
+    </Text>
+  </TouchableOpacity>
+
+  <TouchableOpacity
+    style={[
+      styles.mainTab,
+      mainTab === 'library' &&
+        styles.mainTabActive,
+    ]}
+    onPress={() =>
+      setMainTab('library')
+    }
+  >
+    <Text
+      style={[
+        styles.mainTabText,
+        mainTab === 'library' &&
+          styles.mainTabTextActive,
+      ]}
+    >
+      라이브러리
+    </Text>
+  </TouchableOpacity>
+
+  <TouchableOpacity
+    style={[
+      styles.mainTab,
+      mainTab === 'recent' &&
+        styles.mainTabActive,
+    ]}
+    onPress={() =>
+      setMainTab('recent')
+    }
+  >
+    <Text
+      style={[
+        styles.mainTabText,
+        mainTab === 'recent' &&
+          styles.mainTabTextActive,
+      ]}
+    >
+      최근 감상
+    </Text>
+  </TouchableOpacity>
+</View>
               <View style={styles.listHeaderRow}>
                 <Text style={styles.listTitle}>📚 NTK 소설</Text>
                 <View style={styles.tabContainer}>
@@ -611,4 +796,49 @@ const styles = StyleSheet.create({
   navButtonText: { color: '#fff', fontWeight: 'bold' },
   disabledBtn: { backgroundColor: '#f0f0f0' },
   disabledBtnText: { color: '#aaa' },
+  mainTabRow: {
+  flexDirection: 'row',
+  paddingHorizontal: 16,
+  marginBottom: 12,
+  gap: 8,
+},
+
+mainTab: {
+  flex: 1,
+  paddingVertical: 10,
+  borderRadius: 12,
+  backgroundColor: '#f0f0f0',
+  alignItems: 'center',
+},
+
+mainTabActive: {
+  backgroundColor: '#007AFF',
+},
+
+mainTabText: {
+  fontWeight: '600',
+  color: '#666',
+},
+
+mainTabTextActive: {
+  color: '#fff',
+},
+
+libraryManageButton: {
+  marginHorizontal: 16,
+  marginBottom: 12,
+  paddingVertical: 12,
+  borderRadius: 10,
+  alignItems: 'center',
+  backgroundColor: '#007AFF',
+},
+
+libraryRemoveButton: {
+  backgroundColor: '#FF3B30',
+},
+
+libraryManageButtonText: {
+  color: '#fff',
+  fontWeight: 'bold',
+},
 })
