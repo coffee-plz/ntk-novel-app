@@ -17,8 +17,10 @@ interface Novel {
 
 interface Episode {
   id: string
-  episodeNumber: number
+  num: string
   title: string
+  date: string
+  href: string
 }
 
 const EXTRACT_COOKIE_JS = `
@@ -45,13 +47,11 @@ export default function App() {
         headers: {
           'Cookie': cookie,
           'Referer': `${BASE}/novel`,
-          'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
           'Accept': 'application/json',
         },
       })
       const text = await res.text()
       if (text.startsWith('<')) {
-        // Cloudflare HTML 반환 시 재시도
         fetchedRef.current = false
         setStep('auth')
         return
@@ -69,17 +69,33 @@ export default function App() {
     setSelectedNovel(novel)
     setStep('loading')
     try {
-      const res = await fetch(`${BASE}/api/novel/${novel.id}/episodes?page=1&pageSize=50`, {
+      const res = await fetch(`${BASE}/novel/${novel.id}`, {
         headers: {
           'Cookie': cookieRef.current,
-          'Referer': `${BASE}/novel/${novel.id}`,
-          'Accept': 'application/json',
+          'Referer': `${BASE}/novel`,
         },
       })
-      const text = await res.text()
-      console.log('에피소드 응답:', text.substring(0, 300))
-      const data = JSON.parse(text)
-      setEpisodes(data.episodes || data)
+      const html = await res.text()
+
+      // HTML에서 에피소드 파싱
+      const eps: Episode[] = []
+      const liRegex = /<li[^>]*data-ep="(\d+)"[^>]*>[\s\S]*?<a[^>]*href="(\/novel\/[^"]+)"[\s\S]*?<span[^>]*ne-num[^>]*>([^<]+)<\/span>[\s\S]*?<span[^>]*ne-title[^>]*>([^<]+)<\/span>[\s\S]*?<span[^>]*ne-date[^>]*>([^<]+)<\/span>/g
+      let match
+      while ((match = liRegex.exec(html)) !== null) {
+        eps.push({
+          id: match[1],
+          href: match[2],
+          num: match[3].trim(),
+          title: match[4].trim(),
+          date: match[5].trim(),
+        })
+      }
+
+      if (eps.length === 0) {
+        console.log('에피소드 파싱 실패, HTML 앞부분:', html.substring(0, 500))
+      }
+
+      setEpisodes(eps)
       setStep('episodes')
     } catch (e) {
       console.log('에피소드 에러:', e)
@@ -143,7 +159,7 @@ export default function App() {
           <Text style={styles.backText}>← 목록으로</Text>
         </TouchableOpacity>
         <WebView
-          source={{ uri: readerUrl }}
+          source={{ uri: `${BASE}${readerUrl}` }}
           style={styles.webview}
           javaScriptEnabled={true}
           domStorageEnabled={true}
@@ -161,21 +177,26 @@ export default function App() {
           <Text style={styles.backText}>← 소설 목록</Text>
         </TouchableOpacity>
         <Text style={styles.title}>{selectedNovel.title}</Text>
-        <FlatList
-          data={episodes}
-          keyExtractor={item => item.id}
-          renderItem={({ item }) => (
-            <TouchableOpacity
-              style={styles.card}
-              onPress={() => {
-                setReaderUrl(`${BASE}/novel/${selectedNovel.id}/${item.id}`)
-                setStep('reader')
-              }}
-            >
-              <Text style={styles.novelTitle}>{item.episodeNumber}화 {item.title}</Text>
-            </TouchableOpacity>
-          )}
-        />
+        {episodes.length === 0 ? (
+          <Text style={{ padding: 16, color: '#999' }}>에피소드를 불러올 수 없어요</Text>
+        ) : (
+          <FlatList
+            data={episodes}
+            keyExtractor={item => item.id}
+            renderItem={({ item }) => (
+              <TouchableOpacity
+                style={styles.card}
+                onPress={() => {
+                  setReaderUrl(item.href)
+                  setStep('reader')
+                }}
+              >
+                <Text style={styles.novelTitle}>{item.num} {item.title}</Text>
+                <Text style={styles.novelAuthor}>{item.date}</Text>
+              </TouchableOpacity>
+            )}
+          />
+        )}
       </View>
     )
   }
