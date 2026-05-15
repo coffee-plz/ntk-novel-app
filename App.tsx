@@ -41,7 +41,6 @@ export default function App() {
   const fetchNovels = async (cookie: string) => {
     if (fetchedRef.current) return
     fetchedRef.current = true
-    setStep('loading')
     try {
       const res = await fetch(`${BASE}/api/novel-list?page=1&pageSize=20`, {
         headers: {
@@ -53,7 +52,6 @@ export default function App() {
       const text = await res.text()
       if (text.startsWith('<')) {
         fetchedRef.current = false
-        setStep('auth')
         return
       }
       const data = JSON.parse(text)
@@ -61,7 +59,6 @@ export default function App() {
       setStep('list')
     } catch (e) {
       fetchedRef.current = false
-      setStep('auth')
     }
   }
 
@@ -76,7 +73,6 @@ export default function App() {
         },
       })
       const html = await res.text()
-
       const eps: Episode[] = []
       const liRegex = /<li[^>]*data-ep="(\d+)"[^>]*>[\s\S]*?<a[^>]*href="(\/novel\/[^"]+)"[\s\S]*?<span[^>]*ne-num[^>]*>([^<]+)<\/span>[\s\S]*?<span[^>]*ne-title[^>]*>([^<]+)<\/span>[\s\S]*?<span[^>]*ne-date[^>]*>([^<]+)<\/span>/g
       let match
@@ -89,15 +85,9 @@ export default function App() {
           date: match[5].trim(),
         })
       }
-
-      if (eps.length === 0) {
-        console.log('에피소드 파싱 실패, HTML 앞부분:', html.substring(0, 500))
-      }
-
       setEpisodes(eps)
       setStep('episodes')
     } catch (e) {
-      console.log('에피소드 에러:', e)
       setStep('list')
     }
   }
@@ -122,10 +112,12 @@ export default function App() {
     }
   }
 
-  if (step === 'auth') {
-    return (
-      <View style={styles.container}>
-        <StatusBar style="auto" />
+  return (
+    <View style={styles.container}>
+      <StatusBar style="auto" />
+
+      {/* 인증용 WebView — 항상 존재하지만 auth 단계에서만 보임 */}
+      <View style={step === 'auth' ? styles.webview : styles.hidden}>
         <WebView
           ref={webviewRef}
           source={{ uri: `${BASE}/novel` }}
@@ -140,82 +132,75 @@ export default function App() {
           onMessage={onMessage}
         />
       </View>
-    )
-  }
 
-  if (step === 'loading') {
-    return (
-      <View style={styles.center}>
-        <ActivityIndicator size="large" />
-        <Text style={{ marginTop: 12, color: '#666' }}>불러오는 중...</Text>
-      </View>
-    )
-  }
+      {step === 'loading' && (
+        <View style={styles.center}>
+          <ActivityIndicator size="large" />
+          <Text style={{ marginTop: 12, color: '#666' }}>불러오는 중...</Text>
+        </View>
+      )}
 
-  if (step === 'reader') {
-    return (
-      <View style={styles.container}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => setStep('episodes')}>
-          <Text style={styles.backText}>← 목록으로</Text>
-        </TouchableOpacity>
-        <WebView
-          source={{ uri: `${BASE}${readerUrl}` }}
-          style={styles.webview}
-          javaScriptEnabled={true}
-          domStorageEnabled={true}
-          sharedCookiesEnabled={true}
-          userAgent="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-        />
-      </View>
-    )
-  }
+      {step === 'reader' && (
+        <View style={styles.webview}>
+          <TouchableOpacity style={styles.backBtn} onPress={() => setStep('episodes')}>
+            <Text style={styles.backText}>← 목록으로</Text>
+          </TouchableOpacity>
+          <WebView
+            source={{ uri: `${BASE}${readerUrl}` }}
+            style={styles.webview}
+            javaScriptEnabled={true}
+            domStorageEnabled={true}
+            sharedCookiesEnabled={true}
+            userAgent="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+          />
+        </View>
+      )}
 
-  if (step === 'episodes' && selectedNovel) {
-    return (
-      <View style={styles.container}>
-        <TouchableOpacity style={styles.backBtn} onPress={() => setStep('list')}>
-          <Text style={styles.backText}>← 소설 목록</Text>
-        </TouchableOpacity>
-        <Text style={styles.title}>{selectedNovel.title}</Text>
-        {episodes.length === 0 ? (
-          <Text style={{ padding: 16, color: '#999' }}>에피소드를 불러올 수 없어요</Text>
-        ) : (
+      {step === 'episodes' && selectedNovel && (
+        <View style={styles.container}>
+          <TouchableOpacity style={styles.backBtn} onPress={() => setStep('list')}>
+            <Text style={styles.backText}>← 소설 목록</Text>
+          </TouchableOpacity>
+          <Text style={styles.title}>{selectedNovel.title}</Text>
+          {episodes.length === 0 ? (
+            <Text style={{ padding: 16, color: '#999' }}>에피소드를 불러올 수 없어요</Text>
+          ) : (
+            <FlatList
+              data={episodes}
+              keyExtractor={item => item.id}
+              renderItem={({ item }) => (
+                <TouchableOpacity
+                  style={styles.card}
+                  onPress={() => {
+                    setReaderUrl(item.href)
+                    setStep('reader')
+                  }}
+                >
+                  <Text style={styles.novelTitle}>{item.num} {item.title}</Text>
+                  <Text style={styles.novelAuthor}>{item.date}</Text>
+                </TouchableOpacity>
+              )}
+            />
+          )}
+        </View>
+      )}
+
+      {step === 'list' && (
+        <View style={styles.container}>
+          <Text style={styles.title}>📚 NTK 소설</Text>
           <FlatList
-            data={episodes}
+            data={novels}
             keyExtractor={item => item.id}
             renderItem={({ item }) => (
-              <TouchableOpacity
-                style={styles.card}
-                onPress={() => {
-                  setReaderUrl(item.href)
-                  setStep('reader')
-                }}
-              >
-                <Text style={styles.novelTitle}>{item.num} {item.title}</Text>
-                <Text style={styles.novelAuthor}>{item.date}</Text>
+              <TouchableOpacity style={styles.card} onPress={() => fetchEpisodes(item)}>
+                <Text style={styles.novelTitle}>{item.title}</Text>
+                <Text style={styles.novelAuthor}>{item.author}</Text>
+                <Text style={styles.novelGenre}>{item.genre} · {item.episodeCount}화</Text>
               </TouchableOpacity>
             )}
           />
-        )}
-      </View>
-    )
-  }
-
-  return (
-    <View style={styles.container}>
-      <StatusBar style="auto" />
-      <Text style={styles.title}>📚 NTK 소설</Text>
-      <FlatList
-        data={novels}
-        keyExtractor={item => item.id}
-        renderItem={({ item }) => (
-          <TouchableOpacity style={styles.card} onPress={() => fetchEpisodes(item)}>
-            <Text style={styles.novelTitle}>{item.title}</Text>
-            <Text style={styles.novelAuthor}>{item.author}</Text>
-            <Text style={styles.novelGenre}>{item.genre} · {item.episodeCount}화</Text>
-          </TouchableOpacity>
-        )}
-      />
+        </View>
+      )}
     </View>
   )
 }
@@ -227,6 +212,10 @@ const styles = StyleSheet.create({
   },
   webview: {
     flex: 1,
+  },
+  hidden: {
+    width: 0,
+    height: 0,
   },
   center: {
     flex: 1,
