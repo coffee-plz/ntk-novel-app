@@ -9,6 +9,7 @@ const BASE = 'https://sbxh1.com'
 interface Novel { id: string; title: string; author: string; status: string; episodeCount: number; genre: string; thumbnailUrl: string; }
 interface Episode { id: string; num: string; title: string; date: string; href: string; }
 interface NovelDetail { description: string; tags: string; thumbnail: string; }
+type GenreState = 'none' | 'include' | 'exclude'
 
 const GENRES = [
   { label: '판타지', value: 'fantasy' },
@@ -74,8 +75,17 @@ const INJECTED_BEFORE_CONTENT = `
 true;
 `
 
-const makeFetchNovelsJS = (page: number, status: string, genres: string[]) => {
-  const genreParam = genres.length > 0 ? `&g=${encodeURIComponent(genres.join(','))}` : ''
+const buildGenreParam = (genreStates: Record<string, GenreState>): string => {
+  const parts: string[] = []
+  Object.entries(genreStates).forEach(([value, state]) => {
+    if (state === 'include') parts.push(value)
+    else if (state === 'exclude') parts.push(`-${value}`)
+  })
+  return parts.length > 0 ? `&g=${encodeURIComponent(parts.join(','))}` : ''
+}
+
+const makeFetchNovelsJS = (page: number, status: string, genreStates: Record<string, GenreState>) => {
+  const genreParam = buildGenreParam(genreStates)
   const url = `/api/novel-list?status=${status}${genreParam}&page=${page}&pageSize=20&withTotal=1`
   return `
   (function() {
@@ -146,7 +156,7 @@ export default function App() {
   const [novels, setNovels] = useState<Novel[]>([])
   const [page, setPage] = useState(1)
   const [novelStatus, setNovelStatus] = useState('ongoing-or-hiatus')
-  const [selectedGenres, setSelectedGenres] = useState<string[]>([])
+  const [genreStates, setGenreStates] = useState<Record<string, GenreState>>({})
   const [showGenreModal, setShowGenreModal] = useState(false)
   const [isMoreLoading, setIsMoreLoading] = useState(false)
   const [selectedNovel, setSelectedNovel] = useState<Novel | null>(null)
@@ -166,32 +176,36 @@ export default function App() {
     })()
   }, [])
 
-  const reloadNovels = (status: string, genres: string[]) => {
+  const reloadNovels = (status: string, states: Record<string, GenreState>) => {
     setNovels([])
     setPage(1)
     setStep('loading')
-    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, status, genres))
+    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, status, states))
   }
 
   const switchStatus = (status: string) => {
     if (status === novelStatus) return
     setNovelStatus(status)
-    reloadNovels(status, selectedGenres)
+    reloadNovels(status, genreStates)
   }
 
   const toggleGenre = (value: string) => {
-    setSelectedGenres(prev =>
-      prev.includes(value) ? prev.filter(g => g !== value) : [...prev, value]
-    )
+    setGenreStates(prev => {
+      const current = prev[value] || 'none'
+      const next: GenreState = current === 'none' ? 'include' : current === 'include' ? 'exclude' : 'none'
+      const newStates = { ...prev, [value]: next }
+      if (next === 'none') delete newStates[value]
+      return newStates
+    })
   }
 
   const applyGenres = () => {
     setShowGenreModal(false)
-    reloadNovels(novelStatus, selectedGenres)
+    reloadNovels(novelStatus, genreStates)
   }
 
   const clearGenres = () => {
-    setSelectedGenres([])
+    setGenreStates({})
   }
 
   const saveReadHistory = async (novelId: string, episode: Episode) => {
@@ -231,14 +245,14 @@ export default function App() {
     setShowChallenge(isChallenge)
     if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes('sbxh1.com')) {
       fetchedRef.current = true
-      webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, selectedGenres))
+      webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates))
     }
   }
 
   const loadMoreNovels = () => {
     if (isMoreLoading || step !== 'list') return
     setIsMoreLoading(true)
-    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(page + 1, novelStatus, selectedGenres))
+    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(page + 1, novelStatus, genreStates))
   }
 
   const fetchEpisodes = (novel: Novel) => {
@@ -260,6 +274,8 @@ export default function App() {
   const currentEpIndex = selectedEpisode ? episodes.findIndex(ep => ep.id === selectedEpisode.id) : -1
   const hasPrev = currentEpIndex < episodes.length - 1 && currentEpIndex !== -1
   const hasNext = currentEpIndex > 0
+
+  const activeGenreCount = Object.values(genreStates).filter(s => s !== 'none').length
 
   return (
     <SafeAreaView style={styles.container}>
@@ -295,20 +311,31 @@ export default function App() {
             </TouchableOpacity>
           </View>
           <TouchableOpacity style={styles.clearBtn} onPress={clearGenres}>
-            <Text style={styles.clearBtnText}>선택 초기화 ({selectedGenres.length}개 선택됨)</Text>
+            <Text style={styles.clearBtnText}>선택 초기화 ({activeGenreCount}개 선택됨)</Text>
           </TouchableOpacity>
+          <Text style={styles.genreHint}>1번 탭 = 포함 ✓　2번 탭 = 제외 ✕　3번 탭 = 초기화</Text>
           <ScrollView contentContainerStyle={styles.genreGrid}>
-            {GENRES.map(genre => (
-              <TouchableOpacity
-                key={genre.value}
-                style={[styles.genreChip, selectedGenres.includes(genre.value) && styles.genreChipActive]}
-                onPress={() => toggleGenre(genre.value)}
-              >
-                <Text style={[styles.genreChipText, selectedGenres.includes(genre.value) && styles.genreChipTextActive]}>
-                  {genre.label}
-                </Text>
-              </TouchableOpacity>
-            ))}
+            {GENRES.map(genre => {
+              const state = genreStates[genre.value] || 'none'
+              return (
+                <TouchableOpacity
+                  key={genre.value}
+                  style={[
+                    styles.genreChip,
+                    state === 'include' && styles.genreChipInclude,
+                    state === 'exclude' && styles.genreChipExclude,
+                  ]}
+                  onPress={() => toggleGenre(genre.value)}
+                >
+                  <Text style={[
+                    styles.genreChipText,
+                    (state === 'include' || state === 'exclude') && styles.genreChipTextActive,
+                  ]}>
+                    {state === 'include' ? '✓ ' : state === 'exclude' ? '✕ ' : ''}{genre.label}
+                  </Text>
+                </TouchableOpacity>
+              )
+            })}
           </ScrollView>
         </SafeAreaView>
       </Modal>
@@ -414,29 +441,34 @@ export default function App() {
                 </View>
               </View>
 
-              {/* 장르 필터 버튼 */}
-              <TouchableOpacity style={styles.genreFilterBtn} onPress={() => setShowGenreModal(true)}>
-                <Text style={styles.genreFilterText}>
-                  🏷 {selectedGenres.length === 0 ? '장르 필터' : `${selectedGenres.length}개 장르 선택됨`}
+              <TouchableOpacity
+                style={[styles.genreFilterBtn, activeGenreCount > 0 && styles.genreFilterBtnActive]}
+                onPress={() => setShowGenreModal(true)}
+              >
+                <Text style={[styles.genreFilterText, activeGenreCount > 0 && styles.genreFilterTextActive]}>
+                  🏷 {activeGenreCount === 0 ? '장르 필터' : `${activeGenreCount}개 장르 선택됨`}
                 </Text>
               </TouchableOpacity>
 
-              {/* 선택된 장르 태그 표시 */}
-              {selectedGenres.length > 0 && (
+              {activeGenreCount > 0 && (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.selectedGenreRow}>
-                  {selectedGenres.map(g => {
-                    const genre = GENRES.find(genre => genre.value === g)
+                  {Object.entries(genreStates).map(([value, state]) => {
+                    if (state === 'none') return null
+                    const genre = GENRES.find(g => g.value === value)
                     return (
                       <TouchableOpacity
-                        key={g}
-                        style={styles.selectedGenreTag}
+                        key={value}
+                        style={[styles.selectedGenreTag, state === 'exclude' && styles.selectedGenreTagExclude]}
                         onPress={() => {
-                          const newGenres = selectedGenres.filter(sg => sg !== g)
-                          setSelectedGenres(newGenres)
-                          reloadNovels(novelStatus, newGenres)
+                          const newStates = { ...genreStates }
+                          delete newStates[value]
+                          setGenreStates(newStates)
+                          reloadNovels(novelStatus, newStates)
                         }}
                       >
-                        <Text style={styles.selectedGenreTagText}>{genre?.label} ✕</Text>
+                        <Text style={styles.selectedGenreTagText}>
+                          {state === 'include' ? '✓ ' : '✕ '}{genre?.label} ×
+                        </Text>
                       </TouchableOpacity>
                     )
                   })}
@@ -478,19 +510,24 @@ const styles = StyleSheet.create({
   tabText: { fontSize: 13, color: '#888', fontWeight: 'bold' },
   tabTextActive: { color: '#007AFF' },
   genreFilterBtn: { marginHorizontal: 16, marginBottom: 8, paddingVertical: 8, paddingHorizontal: 14, backgroundColor: '#f0f0f0', borderRadius: 20, alignSelf: 'flex-start' },
+  genreFilterBtnActive: { backgroundColor: '#007AFF' },
   genreFilterText: { fontSize: 13, color: '#333', fontWeight: '600' },
+  genreFilterTextActive: { color: '#fff' },
   selectedGenreRow: { paddingHorizontal: 16, marginBottom: 8, flexGrow: 0 },
   selectedGenreTag: { backgroundColor: '#007AFF', borderRadius: 16, paddingHorizontal: 12, paddingVertical: 5, marginRight: 6 },
+  selectedGenreTagExclude: { backgroundColor: '#FF3B30' },
   selectedGenreTagText: { color: '#fff', fontSize: 12, fontWeight: '600' },
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderBottomColor: '#eee' },
   modalTitle: { fontSize: 17, fontWeight: 'bold' },
   modalCancel: { fontSize: 16, color: '#666' },
   modalApply: { fontSize: 16, color: '#007AFF', fontWeight: 'bold' },
-  clearBtn: { margin: 16, padding: 10, backgroundColor: '#f0f0f0', borderRadius: 8, alignItems: 'center' },
+  clearBtn: { margin: 16, marginBottom: 4, padding: 10, backgroundColor: '#f0f0f0', borderRadius: 8, alignItems: 'center' },
   clearBtnText: { fontSize: 14, color: '#333' },
+  genreHint: { textAlign: 'center', fontSize: 12, color: '#999', marginBottom: 8 },
   genreGrid: { flexDirection: 'row', flexWrap: 'wrap', padding: 12, gap: 8 },
   genreChip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, backgroundColor: '#f0f0f0', borderWidth: 1, borderColor: '#e0e0e0' },
-  genreChipActive: { backgroundColor: '#007AFF', borderColor: '#007AFF' },
+  genreChipInclude: { backgroundColor: '#007AFF', borderColor: '#007AFF' },
+  genreChipExclude: { backgroundColor: '#FF3B30', borderColor: '#FF3B30' },
   genreChipText: { fontSize: 13, color: '#333', fontWeight: '500' },
   genreChipTextActive: { color: '#fff' },
   title: { fontSize: 20, fontWeight: 'bold', marginBottom: 4 },
