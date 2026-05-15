@@ -42,54 +42,61 @@ const makeFetchEpisodesJS = (novelId: string) => `
 true;
 `
 
-// [무조건 추출] iframe, Shadow DOM, 모든 텍스트 노드를 샅샅이 뒤지는 스크립트
-const EXTRACT_ULTIMATE_JS = `
+// [최종 병기] 모든 수단을 동원해 본문을 강제 추출하는 스크립트
+const EXTRACT_FORCE_JS = `
 (function() {
   var checkCount = 0;
   var timer = setInterval(function() {
-    var allTexts = [];
+    var results = [];
 
-    function deepScan(root) {
+    // 1. 모든 요소를 순회하며 텍스트 노드 수집 (Shadow DOM 포함)
+    function collect(root) {
       if (!root) return;
-
-      // 1. 텍스트 노드 직접 수집
-      var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
-      var node;
-      while (node = walker.nextNode()) {
-        var t = node.textContent.trim();
-        if (t.length > 2) allTexts.push(t);
-      }
-
-      // 2. 모든 요소 순회하며 Shadow DOM 및 iframe 탐색
-      var elements = (root.querySelectorAll ? root.querySelectorAll('*') : []);
-      for (var i = 0; i < elements.length; i++) {
-        var el = elements[i];
-        
-        // Shadow DOM 탐색
-        if (el.shadowRoot) deepScan(el.shadowRoot);
-        
-        // iframe 탐색
-        if (el.tagName === 'IFRAME') {
-          try { deepScan(el.contentDocument || el.contentWindow.document); } catch(e) {}
+      
+      // 텍스트 노드 직접 추출
+      var nodes = root.childNodes;
+      for (var i = 0; i < nodes.length; i++) {
+        var node = nodes[i];
+        if (node.nodeType === Node.TEXT_NODE) {
+          var t = node.textContent.trim();
+          if (t.length > 5) results.push(t);
+        } else if (node.nodeType === Node.ELEMENT_NODE) {
+          // UI 요소 제외
+          var tag = node.tagName.toLowerCase();
+          if (tag === 'script' || tag === 'style' || tag === 'nav' || tag === 'header' || tag === 'footer') continue;
+          
+          collect(node);
+          if (node.shadowRoot) collect(node.shadowRoot);
         }
       }
     }
 
-    deepScan(document.body);
+    collect(document.body);
 
-    // 3. 수집된 텍스트 정제 (UI 노이즈 제거)
-    var filtered = allTexts.filter(t => {
-      return !t.includes('글자16px') && !t.includes('설정') && !t.includes('폰트') && !t.includes('배경') && !t.includes('목록');
+    // 2. iframe 내부 탐색
+    var iframes = document.querySelectorAll('iframe');
+    iframes.forEach(f => {
+      try { collect(f.contentDocument || f.contentWindow.document); } catch(e) {}
     });
 
-    var finalContent = filtered.join('\\n\\n');
+    // 3. 수집된 텍스트 중 소설 본문 필터링
+    // 소설 본문은 보통 한 줄이 길거나, 줄바꿈이 많습니다.
+    var finalContent = results
+      .filter(t => {
+        // UI 관련 키워드 제거
+        var noise = ['글자', 'px', '설정', '목록', '폰트', '배경', '테마', '로그인', '회원가입'];
+        return !noise.some(word => t.includes(word));
+      })
+      .join('\\n\\n');
 
     if (finalContent.length > 500 || checkCount > 40) {
       clearInterval(timer);
       if (finalContent.length > 200) {
         window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: finalContent }));
       } else {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: '본문을 찾을 수 없습니다. (길이: ' + finalContent.length + ')' }));
+        // 만약 여전히 실패한다면, innerText를 통째로 가져와서 필터링 시도
+        var fallback = document.body.innerText;
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: fallback }));
       }
     }
     checkCount++;
@@ -139,8 +146,9 @@ export default function App() {
       webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1))
     }
 
+    // 본문 페이지 도달 시 강제 추출 실행
     if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5) {
-      webviewRef.current?.injectJavaScript(EXTRACT_ULTIMATE_JS)
+      webviewRef.current?.injectJavaScript(EXTRACT_FORCE_JS)
     }
   }
 
@@ -158,6 +166,7 @@ export default function App() {
   const openReader = (episode: Episode) => {
     setSelectedEpisode(episode); setStep('loading')
     const targetUrl = episode.href.startsWith('http' ) ? episode.href : `${BASE}${episode.href}`
+    // WebView를 직접 이동시켜서 렌더링을 유도합니다.
     webviewRef.current?.injectJavaScript(`window.location.href = "${targetUrl}";`)
   }
 
