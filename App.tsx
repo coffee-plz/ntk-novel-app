@@ -23,7 +23,6 @@ interface Episode {
   href: string
 }
 
-// 페이지 번호를 인자로 받는 소설 목록 호출 스크립트
 const makeFetchNovelsJS = (page: number ) => `
 (function() {
   fetch('/api/novel-list?page=${page}&pageSize=20', {
@@ -66,7 +65,6 @@ const makeFetchEpisodesJS = (novelId: string) => `
 true;
 `
 
-// 본문 추출 로직 강화: 여러 선택자를 시도하고 텍스트를 정제합니다.
 const makeFetchReaderJS = (href: string) => `
 (function() {
   fetch('${href}')
@@ -75,24 +73,35 @@ const makeFetchReaderJS = (href: string) => `
     var parser = new DOMParser();
     var doc = parser.parseFromString(html, 'text/html');
     
-    // 본문이 들어있을 법한 여러 선택자들을 시to
-    var contentSelectors = ['.novel-epub-rendered', '#novel_content', '.view-content', '.content', 'article'];
-    var content = null;
-    for (var selector of contentSelectors) {
-      content = doc.querySelector(selector);
-      if (content && content.innerText.trim().length > 10) break;
+    // Next.js의 데이터를 담고 있는 스크립트 태그를 찾습니다.
+    var script = doc.querySelector('#__NEXT_DATA__');
+    var text = '';
+
+    if (script) {
+      try {
+        var jsonData = JSON.parse(script.textContent);
+        // JSON 구조 내에서 실제 소설 본문(content)을 추출합니다.
+        // 사이트 구조에 따라 props.pageProps.data.content 또는 유사한 경로에 위치합니다.
+        var pageProps = jsonData.props.pageProps;
+        var content = pageProps.episode?.content || pageProps.data?.content || '';
+        
+        if (content) {
+          // HTML 태그가 포함되어 있을 수 있으므로 임시 div를 만들어 텍스트만 추출합니다.
+          var tempDiv = document.createElement('div');
+          tempDiv.innerHTML = content;
+          text = tempDiv.innerText.trim();
+        } else {
+          text = '본문 데이터를 찾을 수 없습니다.';
+        }
+      } catch (e) {
+        text = '데이터 파싱 중 오류가 발생했습니다: ' + e.message;
+      }
+    } else {
+      // 스크립트 태그가 없는 경우 기존 방식(DOM 추출) 시도
+      var container = doc.querySelector('.novel-epub-rendered') || doc.querySelector('.view-content');
+      text = container ? container.innerText.trim() : '본문을 불러올 수 없습니다.';
     }
 
-    var text = '';
-    if (content) {
-      // 불필요한 태그(광고, 버튼 등) 제거
-      var extras = content.querySelectorAll('script, style, button, .ad-container');
-      extras.forEach(el => el.remove());
-      text = content.innerText.trim();
-    } else {
-      text = '본문을 찾을 수 없습니다. (HTML 구조가 변경되었을 수 있습니다)';
-    }
-    
     window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: text }));
   })
   .catch(e => {
@@ -107,7 +116,6 @@ export default function App() {
   const [step, setStep] = useState<'auth' | 'list' | 'loading' | 'episodes' | 'reader'>('auth')
   const [showChallenge, setShowChallenge] = useState(false)
   
-  // 소설 목록 관련 상태
   const [novels, setNovels] = useState<Novel[]>([])
   const [page, setPage] = useState(1)
   const [isMoreLoading, setIsMoreLoading] = useState(false)
@@ -122,11 +130,8 @@ export default function App() {
     try {
       const msg = JSON.parse(event.nativeEvent.data)
       if (msg.type === 'novels') {
-        if (msg.page === 1) {
-          setNovels(msg.data.novels)
-        } else {
-          setNovels(prev => [...prev, ...msg.data.novels])
-        }
+        if (msg.page === 1) setNovels(msg.data.novels)
+        else setNovels(prev => [...prev, ...msg.data.novels])
         setPage(msg.page)
         setIsMoreLoading(false)
         setStep('list')
@@ -153,32 +158,25 @@ export default function App() {
 
     setShowChallenge(isChallenge)
 
-    if (
-      !fetchedRef.current &&
-      navState.title &&
-      !isChallenge &&
-      navState.url.includes('sbxh1.com') &&
-      !navState.url.includes('challenges')
-    ) {
+    if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes('sbxh1.com') && !navState.url.includes('challenges')) {
       fetchedRef.current = true
       webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1))
     }
   }
 
-  // 다음 페이지 소설 불러오기
   const loadMoreNovels = () => {
     if (isMoreLoading || step !== 'list') return
     setIsMoreLoading(true)
     webviewRef.current?.injectJavaScript(makeFetchNovelsJS(page + 1))
   }
 
-  const fetchEpisodes = (novel: Novel) => {
+  const fetchEpisodes = (novel) => {
     setSelectedNovel(novel)
     setStep('loading')
     webviewRef.current?.injectJavaScript(makeFetchEpisodesJS(novel.id))
   }
 
-  const openReader = (episode: Episode) => {
+  const openReader = (episode) => {
     setSelectedEpisode(episode)
     setStep('loading')
     webviewRef.current?.injectJavaScript(makeFetchReaderJS(episode.href))
