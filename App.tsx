@@ -8,7 +8,21 @@ const BASE = 'https://sbxh1.com'
 interface Novel { id: string; title: string; author: string; status: string; episodeCount: number; genre: string; thumbnailUrl: string; }
 interface Episode { id: string; num: string; title: string; date: string; href: string; }
 
-const makeFetchNovelsJS = (page: number ) => `
+// [핵심] 페이지 로드 전 실행되어 closed shadow-root를 open으로 강제 전환
+const INJECTED_BEFORE_CONTENT = `
+(function( ) {
+  const originalAttachShadow = Element.prototype.attachShadow;
+  Element.prototype.attachShadow = function(init) {
+    if (init && init.mode === 'closed') {
+      init.mode = 'open'; // closed 요청을 open으로 가로챕니다.
+    }
+    return originalAttachShadow.call(this, init);
+  };
+})();
+true;
+`;
+
+const makeFetchNovelsJS = (page: number) => `
 (function() {
   fetch('/api/novel-list?page=${page}&pageSize=20', { headers: { 'Accept': 'application/json' } })
   .then(r => r.json())
@@ -42,18 +56,14 @@ const makeFetchEpisodesJS = (novelId: string) => `
 true;
 `
 
-// [최종 병기] 모든 수단을 동원해 본문을 강제 추출하는 스크립트
-const EXTRACT_FORCE_JS = `
+const EXTRACT_OPENED_SHADOW_JS = `
 (function() {
   var checkCount = 0;
   var timer = setInterval(function() {
     var results = [];
 
-    // 1. 모든 요소를 순회하며 텍스트 노드 수집 (Shadow DOM 포함)
     function collect(root) {
       if (!root) return;
-      
-      // 텍스트 노드 직접 추출
       var nodes = root.childNodes;
       for (var i = 0; i < nodes.length; i++) {
         var node = nodes[i];
@@ -61,42 +71,29 @@ const EXTRACT_FORCE_JS = `
           var t = node.textContent.trim();
           if (t.length > 5) results.push(t);
         } else if (node.nodeType === Node.ELEMENT_NODE) {
-          // UI 요소 제외
           var tag = node.tagName.toLowerCase();
           if (tag === 'script' || tag === 'style' || tag === 'nav' || tag === 'header' || tag === 'footer') continue;
-          
           collect(node);
-          if (node.shadowRoot) collect(node.shadowRoot);
+          if (node.shadowRoot) collect(node.shadowRoot); // 이제 모든 shadowRoot가 open이므로 접근 가능합니다.
         }
       }
     }
 
     collect(document.body);
 
-    // 2. iframe 내부 탐색
-    var iframes = document.querySelectorAll('iframe');
-    iframes.forEach(f => {
-      try { collect(f.contentDocument || f.contentWindow.document); } catch(e) {}
-    });
-
-    // 3. 수집된 텍스트 중 소설 본문 필터링
-    // 소설 본문은 보통 한 줄이 길거나, 줄바꿈이 많습니다.
     var finalContent = results
       .filter(t => {
-        // UI 관련 키워드 제거
-        var noise = ['글자', 'px', '설정', '목록', '폰트', '배경', '테마', '로그인', '회원가입'];
+        var noise = ['글자', 'px', '설정', '목록', '폰트', '배경', '테마'];
         return !noise.some(word => t.includes(word));
       })
       .join('\\n\\n');
 
     if (finalContent.length > 500 || checkCount > 40) {
       clearInterval(timer);
-      if (finalContent.length > 200) {
+      if (finalContent.length > 100) {
         window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: finalContent }));
       } else {
-        // 만약 여전히 실패한다면, innerText를 통째로 가져와서 필터링 시도
-        var fallback = document.body.innerText;
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: fallback }));
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: '본문을 찾을 수 없습니다.' }));
       }
     }
     checkCount++;
@@ -146,9 +143,8 @@ export default function App() {
       webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1))
     }
 
-    // 본문 페이지 도달 시 강제 추출 실행
     if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5) {
-      webviewRef.current?.injectJavaScript(EXTRACT_FORCE_JS)
+      webviewRef.current?.injectJavaScript(EXTRACT_OPENED_SHADOW_JS)
     }
   }
 
@@ -166,7 +162,6 @@ export default function App() {
   const openReader = (episode: Episode) => {
     setSelectedEpisode(episode); setStep('loading')
     const targetUrl = episode.href.startsWith('http' ) ? episode.href : `${BASE}${episode.href}`
-    // WebView를 직접 이동시켜서 렌더링을 유도합니다.
     webviewRef.current?.injectJavaScript(`window.location.href = "${targetUrl}";`)
   }
 
@@ -188,6 +183,8 @@ export default function App() {
           userAgent="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
           onNavigationStateChange={onNavigationStateChange}
           onMessage={onMessage}
+          // [중요] 페이지 로드 전 Shadow DOM 가로채기 스크립트 주입
+          injectedJavaScriptBeforeContentLoaded={INJECTED_BEFORE_CONTENT}
         />
       </View>
 
