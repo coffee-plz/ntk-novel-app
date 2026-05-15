@@ -173,6 +173,14 @@ export default function App() {
   const [library, setLibrary] =
   useState<Record<string, LibraryItem>>({})
   const fetchedRef = useRef(false)
+const libraryNovels: LibraryItem[] =
+  Object.values(library)
+
+const recentNovels: LibraryItem[] =
+  [...Object.values(library)].sort(
+    (a, b) =>
+      b.lastReadAt - a.lastReadAt
+  )
 
   useEffect(() => {
   (async () => {
@@ -232,6 +240,8 @@ export default function App() {
   }
 
   const clearGenres = () => {
+  setGenreStates({})
+}
     const persistLibrary = async (
   data: Record<string, LibraryItem>
 ) => {
@@ -244,6 +254,7 @@ export default function App() {
     console.log(e)
   }
 }
+
 const addToLibrary = async (
   novel: Novel
 ) => {
@@ -270,13 +281,29 @@ const addToLibrary = async (
 
     setLibrary(updated)
 
-    await persistLibrary(updated)
+await persistLibrary(updated)
   } catch (e) {
     console.log(e)
   }
 }
-    setGenreStates({})
+
+const removeFromLibrary = async (
+  novelId: string
+) => {
+  try {
+    const updated = {
+      ...library,
+    }
+
+    delete updated[novelId]
+
+    setLibrary(updated)
+
+await persistLibrary(updated)
+  } catch (e) {
+    console.log(e)
   }
+}
 
   const updateReadingProgress = async (
   novel: Novel,
@@ -380,7 +407,11 @@ const addToLibrary = async (
     setNovelDetail(null)
     webviewRef.current?.injectJavaScript(makeFetchEpisodesJS(novel.id))
   }
-
+const openNovel = (
+  novel: Novel
+) => {
+  fetchEpisodes(novel)
+}
   const openReader = (episode: Episode) => {
     if (selectedNovel) updateReadingProgress(selectedNovel, episode)
     setSelectedEpisode(episode)
@@ -394,7 +425,9 @@ const addToLibrary = async (
   const currentEpIndex = selectedEpisode ? episodes.findIndex(ep => ep.id === selectedEpisode.id) : -1
   const hasPrev = currentEpIndex < episodes.length - 1 && currentEpIndex !== -1
   const hasNext = currentEpIndex > 0
-  const activeGenreCount = Object.values(genreStates).filter(s => s !== 'none').length
+  const activeGenreCount = Object.values(genreStates)
+  .filter(s => s !== 'none')
+  .length
 
   return (
     <SafeAreaView style={styles.container}>
@@ -704,25 +737,90 @@ const addToLibrary = async (
                 </ScrollView>
               )}
 
-              <FlatList
-                data={novels}
-                keyExtractor={(item, index) => item.id + index}
-                renderItem={({ item }) => (
-                  <TouchableOpacity style={styles.card} onPress={() => fetchEpisodes(item)}>
-                    <Text style={styles.novelTitle}>{item.title}</Text>
-                    <Text style={styles.novelAuthor}>{item.author} · {item.genre} · {item.episodeCount}화</Text>
-                  </TouchableOpacity>
-                )}
-                // 결과가 없을 때 안내 메시지 표시
-                ListEmptyComponent={!isMoreLoading ? (
-                  <View style={styles.center}>
-                    <Text style={{ marginTop: 40, color: '#999' }}>검색 결과가 없습니다.</Text>
-                  </View>
-                ) : null}
-                onEndReached={loadMoreNovels}
-                onEndReachedThreshold={0.1} // 스크롤 하단 도달 시 민감도 하향 (부하 방지)
-                ListFooterComponent={isMoreLoading && hasMore ? <ActivityIndicator style={{ margin: 20 }} /> : null}
-              />
+              {mainTab === 'home' && (
+<FlatList<Novel>
+  data={novels}
+    keyExtractor={(item) => item.id}
+    renderItem={({ item }) => (
+      <TouchableOpacity
+        style={styles.card}
+        onPress={() =>
+          openNovel(item)
+        }
+      >
+        <Text style={styles.novelTitle}>
+          {item.title}
+        </Text>
+
+        <Text style={styles.novelAuthor}>
+          {item.author}
+        </Text>
+      </TouchableOpacity>
+    )}
+  />
+)}
+
+{mainTab === 'library' && (
+<FlatList<LibraryItem>
+  data={libraryNovels}
+    keyExtractor={(item) => item.novel.id}
+    ListEmptyComponent={
+      <Text style={styles.emptyText}>
+        라이브러리가 비어있습니다.
+      </Text>
+    }
+    renderItem={({ item }) => (
+      <TouchableOpacity
+        style={styles.card}
+        onPress={() =>
+          openNovel(item.novel)
+        }
+      >
+        <Text style={styles.novelTitle}>
+          {item.novel.title}
+        </Text>
+
+        <Text style={styles.novelAuthor}>
+          마지막 읽은 화:
+          {' '}
+          {item.lastEpisode?.num ||
+            '없음'}
+        </Text>
+      </TouchableOpacity>
+    )}
+  />
+)}
+
+{mainTab === 'recent' && (
+<FlatList<LibraryItem>
+  data={recentNovels}
+    keyExtractor={(item) => item.novel.id}
+    ListEmptyComponent={
+      <Text style={styles.emptyText}>
+        최근 감상 기록이 없습니다.
+      </Text>
+    }
+    renderItem={({ item }) => (
+      <TouchableOpacity
+        style={styles.card}
+        onPress={() =>
+          openNovel(item.novel)
+        }
+      >
+        <Text style={styles.novelTitle}>
+          {item.novel.title}
+        </Text>
+
+        <Text style={styles.novelAuthor}>
+          최근 읽은 화:
+          {' '}
+          {item.lastEpisode?.num ||
+            '없음'}
+        </Text>
+      </TouchableOpacity>
+    )}
+  />
+)}
             </View>
           )}
         </View>
@@ -841,4 +939,9 @@ libraryManageButtonText: {
   color: '#fff',
   fontWeight: 'bold',
 },
-})
+
+emptyText: {
+  textAlign: 'center',
+  marginTop: 40,
+  color: '#999',
+  fontSize: 16,}
