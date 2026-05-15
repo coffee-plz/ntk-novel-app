@@ -42,62 +42,68 @@ const makeFetchEpisodesJS = (novelId: string) => `
 true;
 `
 
-// 지능형 본문 추출 스크립트
-const EXTRACT_SMART_CONTENT_JS = `
+// [핵심] 모든 Shadow DOM을 재귀적으로 탐색하여 본문만 추출하는 스크립트
+const EXTRACT_FINAL_SHADOW_JS = `
 (function() {
   var checkCount = 0;
   var timer = setInterval(function() {
-    var bestText = "";
-    var maxScore = 0;
-
-    function scan(root) {
-      var elements = root.querySelectorAll('*');
-      for (var i = 0; i < elements.length; i++) {
-        var el = elements[i];
-        
-        // 1. UI 요소 제외 (클래스명 기반)
-        var cls = (el.className || "").toString().toLowerCase();
-        if (cls.includes('toolbar') || cls.includes('setting') || cls.includes('nav') || cls.includes('footer')) continue;
-
-        // 2. 텍스트 및 구조 분석
-        var text = (el.innerText || "").trim();
-        if (text.length > 100) {
-          // 점수 계산: 글자 수 + (단락 수 * 100) + (줄바꿈 수 * 50)
-          var pCount = el.querySelectorAll('p').length;
-          var brCount = (el.innerHTML || "").split(/<br\\s*\\/?>/i).length - 1;
-          var score = text.length + (pCount * 100) + (brCount * 50);
-          
-          // 3. 네거티브 필터링 (UI 문구 포함 시 점수 삭감)
-          if (text.includes('글자16px') || text.includes('불러오는 중') || text.includes('폰트')) {
-            score -= 20000;
-          }
-
-          if (score > maxScore) {
-            maxScore = score;
-            bestText = text;
-          }
-        }
-
-        // 4. Shadow DOM 재귀 탐색
-        if (el.shadowRoot) {
-          scan(el.shadowRoot);
-        }
+    
+    // 1. 모든 Shadow DOM을 포함하여 텍스트를 수집하는 재귀 함수
+    function getAllText(node) {
+      var text = "";
+      if (node.nodeType === Node.TEXT_NODE) {
+        return node.textContent;
       }
+      
+      // 스크립트, 스타일, 툴바 관련 요소는 제외
+      var tag = node.tagName || "";
+      var cls = (node.className || "").toString().toLowerCase();
+      if (tag === 'SCRIPT' || tag === 'STYLE' || cls.includes('toolbar') || cls.includes('setting')) {
+        return "";
+      }
+
+      // Shadow Root가 있다면 내부 탐색
+      if (node.shadowRoot) {
+        text += getAllText(node.shadowRoot);
+      }
+
+      // 자식 노드 탐색
+      var child = node.firstChild;
+      while (child) {
+        text += getAllText(child);
+        child = child.nextSibling;
+      }
+      return text;
     }
 
-    scan(document.body);
+    var rawText = getAllText(document.body);
+    
+    // 2. 수집된 텍스트에서 UI 노이즈 제거 (글자16px, 설정 등)
+    var cleanText = rawText
+      .split('\\n')
+      .filter(line => {
+        var l = line.trim();
+        return l.length > 0 && 
+               !l.includes('글자16px') && 
+               !l.includes('설정') && 
+               !l.includes('목록') && 
+               !l.includes('폰트') &&
+               !l.includes('배경');
+      })
+      .join('\\n\\n') // 가독성을 위해 단락 구분
+      .trim();
 
-    // 충분한 점수(본문으로 확신할 수 있는 수준)를 얻었거나 시간이 다 됐을 때 전송
-    if (maxScore > 1000 || checkCount > 25) {
+    // 3. 본문으로 판단될 만큼 충분한 양(300자 이상)이 모이면 전송
+    if (cleanText.length > 300 || checkCount > 30) {
       clearInterval(timer);
-      if (bestText.length > 200) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: bestText }));
+      if (cleanText.length > 300) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: cleanText }));
       } else {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: '본문을 찾을 수 없습니다. (최고 점수: ' + maxScore + ')' }));
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: '본문을 찾을 수 없습니다. (추출된 길이: ' + cleanText.length + ')' }));
       }
     }
     checkCount++;
-  }, 400);
+  }, 500);
 })();
 true;
 `
@@ -143,9 +149,9 @@ export default function App() {
       webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1))
     }
 
-    // 본문 페이지 도달 시 스마트 추출 실행
+    // 본문 페이지 도달 시 최종 Shadow DOM 추출 실행
     if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5) {
-      webviewRef.current?.injectJavaScript(EXTRACT_SMART_CONTENT_JS)
+      webviewRef.current?.injectJavaScript(EXTRACT_FINAL_SHADOW_JS)
     }
   }
 
@@ -163,6 +169,7 @@ export default function App() {
   const openReader = (episode: Episode) => {
     setSelectedEpisode(episode); setStep('loading')
     const targetUrl = episode.href.startsWith('http' ) ? episode.href : `${BASE}${episode.href}`
+    // WebView를 직접 이동시켜서 Shadow DOM 렌더링을 유도합니다.
     webviewRef.current?.injectJavaScript(`window.location.href = "${targetUrl}";`)
   }
 
