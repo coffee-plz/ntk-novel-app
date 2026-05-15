@@ -586,9 +586,36 @@ const openNovel = (
                     <Text style={styles.actionButtonText}>1화부터</Text>
                   </TouchableOpacity>
                   {library[selectedNovel.id] && (
-                    <TouchableOpacity style={[styles.actionButton, styles.resumeButton]} onPress={() => openReader(library[selectedNovel.id].lastEpisode!)}>
-                      <Text style={styles.resumeButtonText}>이어서 보기 ({library[selectedNovel.id]?.lastEpisode?.num})</Text>
-                    </TouchableOpacity>
+                    <TouchableOpacity
+  style={[
+    styles.actionButton,
+    styles.resumeButton
+  ]}
+  onPress={() => {
+    const lastEpisode =
+      selectedNovel
+        ? library[selectedNovel.id]
+            ?.lastEpisode
+        : null
+
+    if (lastEpisode) {
+      openReader(lastEpisode)
+    } else if (episodes.length > 0) {
+      openReader(episodes[0])
+    }
+  }}
+>
+  <Text style={styles.resumeButtonText}>
+    이어서 보기 (
+    {selectedNovel &&
+    library[selectedNovel.id]
+      ?.lastEpisode?.num
+      ? library[selectedNovel.id]
+          ?.lastEpisode?.num
+      : '1화'}
+    )
+  </Text>
+</TouchableOpacity>
                   )}
                 </View>
                 {episodes.map((item) => (
