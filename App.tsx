@@ -1,5 +1,5 @@
 import { StatusBar } from 'expo-status-bar'
-import { StyleSheet, View, Text, FlatList, TouchableOpacity, ActivityIndicator, ScrollView } from 'react-native'
+import { StyleSheet, View, Text, FlatList, TouchableOpacity, ActivityIndicator, ScrollView, SafeAreaView } from 'react-native'
 import { WebView } from 'react-native-webview'
 import { useRef, useState } from 'react'
 
@@ -101,7 +101,6 @@ export default function App() {
         setNovels(msg.data.novels)
         setStep('list')
       } else if (msg.type === 'episodes') {
-        // WebView에서 이미 파싱된 데이터를 보내주므로 바로 저장합니다.
         setEpisodes(msg.data)
         setStep('episodes')
       } else if (msg.type === 'reader') {
@@ -116,17 +115,21 @@ export default function App() {
   }
 
   const onNavigationStateChange = (navState: any) => {
+    // Cloudflare 인증 페이지 여부 확인
     const isChallenge =
       navState.title?.includes('Just a moment') ||
-      navState.title?.includes('잠시만')
+      navState.title?.includes('잠시만') ||
+      navState.url.includes('challenges.cloudflare.com')
 
     setShowChallenge(isChallenge)
 
+    // 인증이 완료되었고, 아직 목록을 불러오지 않았다면 실행
     if (
       !fetchedRef.current &&
       navState.title &&
       !isChallenge &&
-      navState.url.includes('sbxh1.com')
+      navState.url.includes('sbxh1.com') &&
+      !navState.url.includes('challenges')
     ) {
       fetchedRef.current = true
       webviewRef.current?.injectJavaScript(FETCH_NOVELS_JS)
@@ -146,11 +149,16 @@ export default function App() {
   }
 
   return (
-    <View style={styles.container}>
+    <SafeAreaView style={styles.container}>
       <StatusBar style="auto" />
 
-      {/* 인증용 WebView — 항상 숨김으로 유지 */}
-      <View style={styles.webviewHidden}>
+      {/* Cloudflare 인증용 WebView - 인증 필요 시에만 화면을 덮음 */}
+      <View style={showChallenge ? styles.webviewVisible : styles.webviewHidden}>
+        {showChallenge && (
+          <View style={styles.challengeHeader}>
+            <Text style={styles.challengeHeaderText}>보안 인증이 필요합니다. 아래 체크박스를 클릭해주세요.</Text>
+          </View>
+        )}
         <WebView
           ref={webviewRef}
           source={{ uri: `${BASE}/novel` }}
@@ -164,88 +172,81 @@ export default function App() {
           onNavigationStateChange={onNavigationStateChange}
           onMessage={onMessage}
         />
-        {!showChallenge && step === 'auth' && (
-          <View style={styles.overlay}>
-            <ActivityIndicator size="large" />
-            <Text style={{ marginTop: 12, color: '#666' }}>인증 중...</Text>
-          </View>
-        )}
       </View>
 
-      {step === 'auth' && (
-        <View style={styles.center}>
-          {showChallenge ? (
-            <Text style={{ color: '#666' }}>Cloudflare 인증이 필요해요</Text>
-          ) : (
-            <>
-              <ActivityIndicator size="large" />
-              <Text style={{ marginTop: 12, color: '#666' }}>인증 중...</Text>
-            </>
+      {/* 메인 앱 UI */}
+      {!showChallenge && (
+        <View style={styles.container}>
+          {step === 'auth' && (
+            <View style={styles.center}>
+              <ActivityIndicator size="large" color="#007AFF" />
+              <Text style={{ marginTop: 12, color: '#666' }}>서버 연결 중...</Text>
+            </View>
           )}
-        </View>
-      )}
 
-      {step === 'loading' && (
-        <View style={styles.center}>
-          <ActivityIndicator size="large" />
-          <Text style={{ marginTop: 12, color: '#666' }}>불러오는 중...</Text>
-        </View>
-      )}
-
-      {step === 'reader' && selectedNovel && selectedEpisode && (
-        <View style={styles.container}>
-          <TouchableOpacity style={styles.backBtn} onPress={() => setStep('episodes')}>
-            <Text style={styles.backText}>← {selectedEpisode.num}</Text>
-          </TouchableOpacity>
-          <ScrollView style={styles.readerScroll} contentContainerStyle={styles.readerContent}>
-            <Text style={styles.readerText}>{readerText}</Text>
-          </ScrollView>
-        </View>
-      )}
-
-      {step === 'episodes' && selectedNovel && (
-        <View style={styles.container}>
-          <TouchableOpacity style={styles.backBtn} onPress={() => setStep('list')}>
-            <Text style={styles.backText}>← 소설 목록</Text>
-          </TouchableOpacity>
-          <Text style={styles.title}>{selectedNovel.title}</Text>
-          {episodes.length === 0 ? (
-            <Text style={{ padding: 16, color: '#999' }}>에피소드를 불러올 수 없어요</Text>
-          ) : (
-            <FlatList
-              data={episodes}
-              keyExtractor={item => item.id}
-              renderItem={({ item }) => (
-                <TouchableOpacity
-                  style={styles.card}
-                  onPress={() => openReader(item)}
-                >
-                  <Text style={styles.novelTitle}>{item.num} {item.title}</Text>
-                  <Text style={styles.novelAuthor}>{item.date}</Text>
-                </TouchableOpacity>
-              )}
-            />
+          {step === 'loading' && (
+            <View style={styles.center}>
+              <ActivityIndicator size="large" color="#007AFF" />
+              <Text style={{ marginTop: 12, color: '#666' }}>데이터를 불러오는 중...</Text>
+            </View>
           )}
-        </View>
-      )}
 
-      {step === 'list' && (
-        <View style={styles.container}>
-          <Text style={styles.title}>📚 NTK 소설</Text>
-          <FlatList
-            data={novels}
-            keyExtractor={item => item.id}
-            renderItem={({ item }) => (
-              <TouchableOpacity style={styles.card} onPress={() => fetchEpisodes(item)}>
-                <Text style={styles.novelTitle}>{item.title}</Text>
-                <Text style={styles.novelAuthor}>{item.author}</Text>
-                <Text style={styles.novelGenre}>{item.genre} · {item.episodeCount}화</Text>
+          {step === 'reader' && selectedNovel && selectedEpisode && (
+            <View style={styles.container}>
+              <TouchableOpacity style={styles.backBtn} onPress={() => setStep('episodes')}>
+                <Text style={styles.backText}>← {selectedEpisode.num}</Text>
               </TouchableOpacity>
-            )}
-          />
+              <ScrollView style={styles.readerScroll} contentContainerStyle={styles.readerContent}>
+                <Text style={styles.readerText}>{readerText}</Text>
+              </ScrollView>
+            </View>
+          )}
+
+          {step === 'episodes' && selectedNovel && (
+            <View style={styles.container}>
+              <TouchableOpacity style={styles.backBtn} onPress={() => setStep('list')}>
+                <Text style={styles.backText}>← 소설 목록</Text>
+              </TouchableOpacity>
+              <Text style={styles.title}>{selectedNovel.title}</Text>
+              {episodes.length === 0 ? (
+                <Text style={{ padding: 16, color: '#999' }}>에피소드를 불러올 수 없어요</Text>
+              ) : (
+                <FlatList
+                  data={episodes}
+                  keyExtractor={item => item.id}
+                  renderItem={({ item }) => (
+                    <TouchableOpacity
+                      style={styles.card}
+                      onPress={() => openReader(item)}
+                    >
+                      <Text style={styles.novelTitle}>{item.num} {item.title}</Text>
+                      <Text style={styles.novelAuthor}>{item.date}</Text>
+                    </TouchableOpacity>
+                  )}
+                />
+              )}
+            </View>
+          )}
+
+          {step === 'list' && (
+            <View style={styles.container}>
+              <Text style={styles.title}>📚 NTK 소설</Text>
+              <FlatList
+                data={novels}
+                keyExtractor={item => item.id}
+                renderItem={({ item }) => (
+                  <TouchableOpacity style={styles.card} onPress={() => fetchEpisodes(item)}>
+                    <Text style={styles.novelTitle}>{item.title}</Text>
+                    <Text style={styles.novelAuthor}>{item.author}</Text>
+                    <Text style={styles.novelGenre}>{item.genre} · {item.episodeCount}화</Text>
+                  </TouchableOpacity>
+                )}
+              />
+            </View>
+          )}
         </View>
       )}
-    </View>
+    </SafeAreaView>
   )
 }
 
@@ -257,16 +258,32 @@ const styles = StyleSheet.create({
   webview: {
     flex: 1,
   },
+  // 인증 필요 시 전체 화면 표시
+  webviewVisible: {
+    ...StyleSheet.absoluteFillObject,
+    zIndex: 999,
+    backgroundColor: '#fff',
+  },
+  // 평소에는 숨김
   webviewHidden: {
     width: 0,
     height: 0,
     position: 'absolute',
+    opacity: 0,
   },
-  overlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: '#fff',
-    justifyContent: 'center',
+  challengeHeader: {
+    padding: 20,
+    backgroundColor: '#f8f9fa',
     alignItems: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: '#ddd',
+    paddingTop: 50,
+  },
+  challengeHeaderText: {
+    fontSize: 14,
+    color: '#d32f2f',
+    fontWeight: 'bold',
+    textAlign: 'center',
   },
   center: {
     flex: 1,
@@ -277,10 +294,8 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontWeight: 'bold',
     margin: 16,
-    marginTop: 60,
   },
   backBtn: {
-    paddingTop: 60,
     paddingHorizontal: 16,
     paddingBottom: 8,
   },
