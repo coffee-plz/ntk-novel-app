@@ -23,9 +23,35 @@ interface Episode {
   href: string
 }
 
-const EXTRACT_COOKIE_JS = `
-  window.ReactNativeWebView.postMessage(document.cookie);
-  true;
+// WebView 안에서 API를 호출하고 결과를 postMessage로 전달
+const FETCH_NOVELS_JS = `
+(function() {
+  fetch('/api/novel-list?page=1&pageSize=20', {
+    headers: { 'Accept': 'application/json' }
+  })
+  .then(r => r.json())
+  .then(data => {
+    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'novels', data: data }));
+  })
+  .catch(e => {
+    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message }));
+  });
+})();
+true;
+`
+
+const makeFetchEpisodesJS = (novelId: string) => `
+(function() {
+  fetch('/novel/${novelId}')
+  .then(r => r.text())
+  .then(html => {
+    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'html', novelId: '${novelId}', html: html }));
+  })
+  .catch(e => {
+    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message }));
+  });
+})();
+true;
 `
 
 export default function App() {
@@ -36,78 +62,48 @@ export default function App() {
   const [selectedNovel, setSelectedNovel] = useState<Novel | null>(null)
   const [episodes, setEpisodes] = useState<Episode[]>([])
   const [readerUrl, setReaderUrl] = useState('')
-  const cookieRef = useRef('')
   const fetchedRef = useRef(false)
+  const pendingNovelRef = useRef<Novel | null>(null)
 
-  const fetchNovels = async (cookie: string) => {
-    if (fetchedRef.current) return
-    fetchedRef.current = true
-    try {
-      const res = await fetch(`${BASE}/api/novel-list?page=1&pageSize=20`, {
-        headers: {
-          'Cookie': cookie,
-          'Referer': `${BASE}/novel`,
-          'Accept': 'application/json',
-        },
+  const parseEpisodes = (html: string): Episode[] => {
+    const eps: Episode[] = []
+    const liRegex = /<li[^>]*data-ep="(\d+)"[^>]*>[\s\S]*?<a[^>]*href="(\/novel\/[^"]+)"[\s\S]*?<span[^>]*ne-num[^>]*>([^<]+)<\/span>[\s\S]*?<span[^>]*ne-title[^>]*>([^<]+)<\/span>[\s\S]*?<span[^>]*ne-date[^>]*>([^<]+)<\/span>/g
+    let match
+    while ((match = liRegex.exec(html)) !== null) {
+      eps.push({
+        id: match[1],
+        href: match[2],
+        num: match[3].trim(),
+        title: match[4].trim(),
+        date: match[5].trim(),
       })
-      const text = await res.text()
-      console.log('API 응답 앞부분:', text.substring(0, 100))
-      if (text.startsWith('<')) {
-        fetchedRef.current = false
-        return
-      }
-      const data = JSON.parse(text)
-      setNovels(data.novels)
-      setStep('list')
-    } catch (e) {
-      console.log('fetchNovels 에러:', e)
-      fetchedRef.current = false
     }
+    return eps
   }
 
-  const fetchEpisodes = async (novel: Novel) => {
-    setSelectedNovel(novel)
-    setStep('loading')
+  const onMessage = (event: any) => {
     try {
-      const res = await fetch(`${BASE}/novel/${novel.id}`, {
-        headers: {
-          'Cookie': cookieRef.current,
-          'Referer': `${BASE}/novel`,
-        },
-      })
-      const html = await res.text()
-      const eps: Episode[] = []
-      const liRegex = /<li[^>]*data-ep="(\d+)"[^>]*>[\s\S]*?<a[^>]*href="(\/novel\/[^"]+)"[\s\S]*?<span[^>]*ne-num[^>]*>([^<]+)<\/span>[\s\S]*?<span[^>]*ne-title[^>]*>([^<]+)<\/span>[\s\S]*?<span[^>]*ne-date[^>]*>([^<]+)<\/span>/g
-      let match
-      while ((match = liRegex.exec(html)) !== null) {
-        eps.push({
-          id: match[1],
-          href: match[2],
-          num: match[3].trim(),
-          title: match[4].trim(),
-          date: match[5].trim(),
-        })
-      }
-      setEpisodes(eps)
-      setStep('episodes')
-    } catch (e) {
-      console.log('에피소드 에러:', e)
-      setStep('list')
-    }
-  }
+      const msg = JSON.parse(event.nativeEvent.data)
+      console.log('메시지 타입:', msg.type)
 
-  const onMessage = async (event: any) => {
-    const cookie = event.nativeEvent.data
-    console.log('onMessage 호출됨, 쿠키 길이:', cookie?.length)
-    console.log('쿠키:', cookie)
-    if (cookie && cookie.length > 0) {
-      cookieRef.current = cookie
-      await fetchNovels(cookie)
+      if (msg.type === 'novels') {
+        setNovels(msg.data.novels)
+        setStep('list')
+      } else if (msg.type === 'html') {
+        const eps = parseEpisodes(msg.html)
+        console.log('파싱된 에피소드 수:', eps.length)
+        setEpisodes(eps)
+        setStep('episodes')
+      } else if (msg.type === 'error') {
+        console.log('에러:', msg.message)
+      }
+    } catch (e) {
+      console.log('메시지 파싱 에러:', e)
     }
   }
 
   const onNavigationStateChange = (navState: any) => {
-    console.log('navState title:', navState.title, 'url:', navState.url)
+    console.log('title:', navState.title, 'url:', navState.url)
     const isChallenge =
       navState.title?.includes('Just a moment') ||
       navState.title?.includes('잠시만')
@@ -120,17 +116,25 @@ export default function App() {
       !isChallenge &&
       navState.url.includes('sbxh1.com')
     ) {
-      console.log('쿠키 추출 시도')
-      webviewRef.current?.injectJavaScript(EXTRACT_COOKIE_JS)
+      fetchedRef.current = true
+      console.log('소설 목록 fetch 시도')
+      webviewRef.current?.injectJavaScript(FETCH_NOVELS_JS)
     }
+  }
+
+  const fetchEpisodes = (novel: Novel) => {
+    setSelectedNovel(novel)
+    pendingNovelRef.current = novel
+    setStep('loading')
+    webviewRef.current?.injectJavaScript(makeFetchEpisodesJS(novel.id))
   }
 
   return (
     <View style={styles.container}>
       <StatusBar style="auto" />
 
-      {/* 인증용 WebView — auth 단계에서만 보임 */}
-      <View style={step === 'auth' ? styles.webview : styles.hidden}>
+      {/* 인증용 WebView — 항상 존재 */}
+      <View style={step === 'auth' || step === 'list' || step === 'loading' || step === 'episodes' ? styles.webviewHidden : styles.hidden}>
         <WebView
           ref={webviewRef}
           source={{ uri: `${BASE}/novel` }}
@@ -232,9 +236,15 @@ const styles = StyleSheet.create({
   webview: {
     flex: 1,
   },
+  webviewHidden: {
+    width: 0,
+    height: 0,
+    position: 'absolute',
+  },
   hidden: {
     width: 0,
     height: 0,
+    position: 'absolute',
   },
   overlay: {
     ...StyleSheet.absoluteFillObject,
