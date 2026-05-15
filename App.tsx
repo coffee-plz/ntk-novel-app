@@ -12,56 +12,23 @@ interface NovelDetail { description: string; tags: string; thumbnail: string; }
 type GenreState = 'none' | 'include' | 'exclude'
 
 const GENRES = [
-  { label: '판타지', value: 'fantasy' },
-  { label: '로맨스', value: 'romance' },
-  { label: '현대', value: 'modern' },
-  { label: '무협', value: 'wuxia' },
-  { label: '라이트노벨', value: 'light_novel' },
-  { label: 'BL', value: 'bl' },
-  { label: '성인', value: 'adult' },
-  { label: '역사', value: 'history' },
-  { label: 'SF', value: 'SF' },
-  { label: 'NTL', value: 'NTL' },
-  { label: 'NTR', value: 'NTR' },
-  { label: '하렘', value: '하렘' },
-  { label: '현대판타지', value: '현대판타지' },
-  { label: 'TS', value: 'TS' },
-  { label: '집착', value: '집착' },
-  { label: '고수위', value: '고수위' },
-  { label: '일상', value: '일상' },
-  { label: '먼치킨', value: '먼치킨' },
-  { label: '순애', value: '순애' },
-  { label: '아카데미', value: '아카데미' },
-  { label: '착각', value: '착각' },
-  { label: '빙의', value: '빙의' },
-  { label: '중세', value: '중세' },
-  { label: '성장', value: '성장' },
-  { label: '피폐', value: '피폐' },
-  { label: '전생', value: '전생' },
-  { label: '후회', value: '후회' },
-  { label: '남성향', value: '남성향' },
-  { label: '조교', value: '조교' },
-  { label: '백합', value: '백합' },
-  { label: '코미디', value: '코미디' },
-  { label: '헌터', value: '헌터' },
-  { label: '인터넷방송', value: '인터넷방송' },
-  { label: '이세계', value: '이세계' },
-  { label: '게임', value: '게임' },
-  { label: '얀데레', value: '얀데레' },
-  { label: '회귀', value: '회귀' },
-  { label: '드라마', value: '드라마' },
-  { label: '약피폐', value: '약피폐' },
-  { label: '남녀역전', value: '남녀역전' },
-  { label: '퓨전', value: '퓨전' },
-  { label: '아포칼립스', value: '아포칼립스' },
-  { label: '떡타지', value: '떡타지' },
-  { label: '환생', value: '환생' },
-  { label: '근친', value: '근친' },
-  { label: '복수', value: '복수' },
-  { label: '상태창', value: '상태창' },
-  { label: '능욕', value: '능욕' },
-  { label: '19금', value: '19금' },
-  { label: '최면', value: '최면' },
+  { label: '판타지', value: 'fantasy' }, { label: '로맨스', value: 'romance' }, { label: '현대', value: 'modern' },
+  { label: '무협', value: 'wuxia' }, { label: '라이트노벨', value: 'light_novel' }, { label: 'BL', value: 'bl' },
+  { label: '성인', value: 'adult' }, { label: '역사', value: 'history' }, { label: 'SF', value: 'SF' },
+  { label: 'NTL', value: 'NTL' }, { label: 'NTR', value: 'NTR' }, { label: '하렘', value: '하렘' },
+  { label: '현대판타지', value: '현대판타지' }, { label: 'TS', value: 'TS' }, { label: '집착', value: '집착' },
+  { label: '고수위', value: '고수위' }, { label: '일상', value: '일상' }, { label: '먼치킨', value: '먼치킨' },
+  { label: '순애', value: '순애' }, { label: '아카데미', value: '아카데미' }, { label: '착각', value: '착각' },
+  { label: '빙의', value: '빙의' }, { label: '중세', value: '중세' }, { label: '성장', value: '성장' },
+  { label: '피폐', value: '피폐' }, { label: '전생', value: '전생' }, { label: '후회', value: '후회' },
+  { label: '남성향', value: '남성향' }, { label: '조교', value: '조교' }, { label: '백합', value: '백합' },
+  { label: '코미디', value: '코미디' }, { label: '헌터', value: '헌터' }, { label: '인터넷방송', value: '인터넷방송' },
+  { label: '이세계', value: '이세계' }, { label: '게임', value: '게임' }, { label: '얀데레', value: '얀데레' },
+  { label: '회귀', value: '회귀' }, { label: '드라마', value: '드라마' }, { label: '약피폐', value: '약피폐' },
+  { label: '남녀역전', value: '남녀역전' }, { label: '퓨전', value: '퓨전' }, { label: '아포칼립스', value: '아포칼립스' },
+  { label: '떡타지', value: '떡타지' }, { label: '환생', value: '환생' }, { label: '근친', value: '근친' },
+  { label: '복수', value: '복수' }, { label: '상태창', value: '상태창' }, { label: '능욕', value: '능욕' },
+  { label: '19금', value: '19금' }, { label: '최면', value: '최면' },
 ]
 
 const INJECTED_BEFORE_CONTENT = `
@@ -74,6 +41,43 @@ const INJECTED_BEFORE_CONTENT = `
 })();
 true;
 `
+
+// [복구됨] 화면에 렌더링된 Shadow DOM 본문을 추출하는 스크립트
+const EXTRACT_OPENED_SHADOW_JS = `
+(function() { 
+  var checkCount = 0; 
+  var timer = setInterval(function() { 
+    var results = []; 
+    var ignoreTags = ['script', 'style', 'nav', 'header', 'footer', 'aside', 'button', 'form']; 
+    function collect(root) { 
+      if (!root) return; 
+      var nodes = root.childNodes; 
+      for (var i = 0; i < nodes.length; i++) { 
+        var node = nodes[i]; 
+        if (node.nodeType === Node.TEXT_NODE) { 
+          var t = node.textContent.trim(); 
+          if (t.length > 0) results.push(t); 
+        } else if (node.nodeType === Node.ELEMENT_NODE) { 
+          var tag = node.tagName.toLowerCase(); 
+          if (ignoreTags.indexOf(tag) !== -1) continue; 
+          collect(node); 
+          if (node.shadowRoot) collect(node.shadowRoot); 
+        } 
+      } 
+    } 
+    var contentWrapper = document.querySelector('.novel-content, .ep-content, #viewer, article'); 
+    collect(contentWrapper || document.body); 
+    var finalContent = results.filter(t => !['글자', 'px', '설정', '목록', '테마'].some(w => t.includes(w)) && t.length > 1).join('\\n\\n'); 
+    
+    if (finalContent.length > 500 || checkCount > 30) { 
+      clearInterval(timer); 
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: finalContent.length > 10 ? finalContent : '본문을 불러오지 못했습니다.' })); 
+    } 
+    checkCount++; 
+  }, 500); 
+})(); 
+true;
+`;
 
 const buildGenreParam = (genreStates: Record<string, GenreState>): string => {
   const parts: string[] = []
@@ -127,22 +131,6 @@ const makeFetchEpisodesJS = (novelId: string) => `
     window.ReactNativeWebView.postMessage(JSON.stringify({
       type: 'episodes', data: { info: info, items: items }
     }));
-  })
-  .catch(e => { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message })); });
-})();
-true;
-`
-
-const makeFetchReaderJS = (href: string) => `
-(function() {
-  fetch('${href}')
-  .then(r => r.text())
-  .then(html => {
-    var parser = new DOMParser();
-    var doc = parser.parseFromString(html, 'text/html');
-    var content = doc.querySelector('.novel-epub-rendered');
-    var text = content ? content.innerText : '본문을 불러올 수 없어요';
-    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: text }));
   })
   .catch(e => { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message })); });
 })();
@@ -241,11 +229,18 @@ export default function App() {
   }
 
   const onNavigationStateChange = (navState: any) => {
-    const isChallenge = navState.title?.includes('Just a moment') || navState.url.includes('challenges.cloudflare.com')
+    const isChallenge = navState.title?.includes('Just a moment') || navState.url.includes('challenges.cloudflare.com') || (navState.loading && navState.title === '');
     setShowChallenge(isChallenge)
+    
+    // API 데이터 로딩 감지
     if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes('sbxh1.com')) {
       fetchedRef.current = true
       webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates))
+    }
+
+    // [복구됨] 독서 페이지 진입 시 화면 본문 추출 스크립트 실행
+    if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5) {
+      webviewRef.current?.injectJavaScript(EXTRACT_OPENED_SHADOW_JS);
     }
   }
 
@@ -267,14 +262,15 @@ export default function App() {
     setSelectedEpisode(episode)
     setStep('loading')
     setReaderText('')
-    const href = episode.href.startsWith('http') ? episode.href : `${BASE}${episode.href}`
-    webviewRef.current?.injectJavaScript(makeFetchReaderJS(href))
+    
+    // [복구됨] fetch 대신 웹뷰 자체를 에피소드 주소로 이동
+    const targetUrl = episode.href.startsWith('http') ? episode.href : `${BASE}${episode.href}`
+    webviewRef.current?.injectJavaScript(`window.location.href = "${targetUrl}";`)
   }
 
   const currentEpIndex = selectedEpisode ? episodes.findIndex(ep => ep.id === selectedEpisode.id) : -1
   const hasPrev = currentEpIndex < episodes.length - 1 && currentEpIndex !== -1
   const hasNext = currentEpIndex > 0
-
   const activeGenreCount = Object.values(genreStates).filter(s => s !== 'none').length
 
   return (
