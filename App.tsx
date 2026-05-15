@@ -77,7 +77,6 @@ export default function App() {
       })
       const html = await res.text()
 
-      // HTML에서 에피소드 파싱
       const eps: Episode[] = []
       const liRegex = /<li[^>]*data-ep="(\d+)"[^>]*>[\s\S]*?<a[^>]*href="(\/novel\/[^"]+)"[\s\S]*?<span[^>]*ne-num[^>]*>([^<]+)<\/span>[\s\S]*?<span[^>]*ne-title[^>]*>([^<]+)<\/span>[\s\S]*?<span[^>]*ne-date[^>]*>([^<]+)<\/span>/g
       let match
@@ -113,6 +112,7 @@ export default function App() {
 
   const onNavigationStateChange = (navState: any) => {
     if (
+      !fetchedRef.current &&
       navState.title &&
       !navState.title.includes('Just a moment') &&
       !navState.title.includes('잠시만') &&
