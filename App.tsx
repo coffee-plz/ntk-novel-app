@@ -401,12 +401,18 @@ await persistLibrary(updated)
     webviewRef.current?.injectJavaScript(makeFetchNovelsJS(page + 1, novelStatus, genreStates, appliedSearchQuery))
   }
 
-  const fetchEpisodes = (novel: Novel) => {
-    setSelectedNovel(novel)
-    setStep('loading')
-    setNovelDetail(null)
-    webviewRef.current?.injectJavaScript(makeFetchEpisodesJS(novel.id))
-  }
+  const fetchEpisodes = (
+  novel: Novel
+) => {
+  if (!webviewRef.current)
+    return
+
+  setSelectedNovel(novel)
+
+  webviewRef.current.injectJavaScript(
+    makeFetchEpisodesJS(novel.id)
+  )
+}
 const openNovel = (
   novel: Novel
 ) => {
@@ -945,3 +951,4 @@ emptyText: {
   marginTop: 40,
   color: '#999',
   fontSize: 16,}
+})
