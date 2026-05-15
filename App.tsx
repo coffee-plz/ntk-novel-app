@@ -42,64 +42,54 @@ const makeFetchEpisodesJS = (novelId: string) => `
 true;
 `
 
-// [핵심] 모든 Shadow DOM을 재귀적으로 탐색하여 본문만 추출하는 스크립트
-const EXTRACT_FINAL_SHADOW_JS = `
+// [무조건 추출] iframe, Shadow DOM, 모든 텍스트 노드를 샅샅이 뒤지는 스크립트
+const EXTRACT_ULTIMATE_JS = `
 (function() {
   var checkCount = 0;
   var timer = setInterval(function() {
-    
-    // 1. 모든 Shadow DOM을 포함하여 텍스트를 수집하는 재귀 함수
-    function getAllText(node) {
-      var text = "";
-      if (node.nodeType === Node.TEXT_NODE) {
-        return node.textContent;
-      }
-      
-      // 스크립트, 스타일, 툴바 관련 요소는 제외
-      var tag = node.tagName || "";
-      var cls = (node.className || "").toString().toLowerCase();
-      if (tag === 'SCRIPT' || tag === 'STYLE' || cls.includes('toolbar') || cls.includes('setting')) {
-        return "";
+    var allTexts = [];
+
+    function deepScan(root) {
+      if (!root) return;
+
+      // 1. 텍스트 노드 직접 수집
+      var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
+      var node;
+      while (node = walker.nextNode()) {
+        var t = node.textContent.trim();
+        if (t.length > 2) allTexts.push(t);
       }
 
-      // Shadow Root가 있다면 내부 탐색
-      if (node.shadowRoot) {
-        text += getAllText(node.shadowRoot);
+      // 2. 모든 요소 순회하며 Shadow DOM 및 iframe 탐색
+      var elements = (root.querySelectorAll ? root.querySelectorAll('*') : []);
+      for (var i = 0; i < elements.length; i++) {
+        var el = elements[i];
+        
+        // Shadow DOM 탐색
+        if (el.shadowRoot) deepScan(el.shadowRoot);
+        
+        // iframe 탐색
+        if (el.tagName === 'IFRAME') {
+          try { deepScan(el.contentDocument || el.contentWindow.document); } catch(e) {}
+        }
       }
-
-      // 자식 노드 탐색
-      var child = node.firstChild;
-      while (child) {
-        text += getAllText(child);
-        child = child.nextSibling;
-      }
-      return text;
     }
 
-    var rawText = getAllText(document.body);
-    
-    // 2. 수집된 텍스트에서 UI 노이즈 제거 (글자16px, 설정 등)
-    var cleanText = rawText
-      .split('\\n')
-      .filter(line => {
-        var l = line.trim();
-        return l.length > 0 && 
-               !l.includes('글자16px') && 
-               !l.includes('설정') && 
-               !l.includes('목록') && 
-               !l.includes('폰트') &&
-               !l.includes('배경');
-      })
-      .join('\\n\\n') // 가독성을 위해 단락 구분
-      .trim();
+    deepScan(document.body);
 
-    // 3. 본문으로 판단될 만큼 충분한 양(300자 이상)이 모이면 전송
-    if (cleanText.length > 300 || checkCount > 30) {
+    // 3. 수집된 텍스트 정제 (UI 노이즈 제거)
+    var filtered = allTexts.filter(t => {
+      return !t.includes('글자16px') && !t.includes('설정') && !t.includes('폰트') && !t.includes('배경') && !t.includes('목록');
+    });
+
+    var finalContent = filtered.join('\\n\\n');
+
+    if (finalContent.length > 500 || checkCount > 40) {
       clearInterval(timer);
-      if (cleanText.length > 300) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: cleanText }));
+      if (finalContent.length > 200) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: finalContent }));
       } else {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: '본문을 찾을 수 없습니다. (추출된 길이: ' + cleanText.length + ')' }));
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: '본문을 찾을 수 없습니다. (길이: ' + finalContent.length + ')' }));
       }
     }
     checkCount++;
@@ -149,9 +139,8 @@ export default function App() {
       webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1))
     }
 
-    // 본문 페이지 도달 시 최종 Shadow DOM 추출 실행
     if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5) {
-      webviewRef.current?.injectJavaScript(EXTRACT_FINAL_SHADOW_JS)
+      webviewRef.current?.injectJavaScript(EXTRACT_ULTIMATE_JS)
     }
   }
 
@@ -169,7 +158,6 @@ export default function App() {
   const openReader = (episode: Episode) => {
     setSelectedEpisode(episode); setStep('loading')
     const targetUrl = episode.href.startsWith('http' ) ? episode.href : `${BASE}${episode.href}`
-    // WebView를 직접 이동시켜서 Shadow DOM 렌더링을 유도합니다.
     webviewRef.current?.injectJavaScript(`window.location.href = "${targetUrl}";`)
   }
 
