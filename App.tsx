@@ -1,5 +1,5 @@
 import { StatusBar } from 'expo-status-bar'
-import { StyleSheet, View, Text, FlatList, TouchableOpacity, ActivityIndicator, ScrollView, SafeAreaView, Modal, TextInput } from 'react-native'
+import { StyleSheet, View, Text, FlatList, TouchableOpacity, ActivityIndicator, ScrollView, SafeAreaView, Modal } from 'react-native'
 import { WebView } from 'react-native-webview'
 import { useRef, useState, useEffect } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
@@ -9,16 +9,6 @@ const BASE = 'https://sbxh1.com'
 interface Novel { id: string; title: string; author: string; status: string; episodeCount: number; genre: string; thumbnailUrl: string; }
 interface Episode { id: string; num: string; title: string; date: string; href: string; }
 interface NovelDetail { description: string; tags: string; thumbnail: string; }
-interface LibraryItem {
-  novel: Novel
-  lastEpisode?: Episode
-  lastReadAt: number
-  addedAt: number
-  readEpisodes: string[]
-  category: 'reading' | 'completed' | 'paused'
-}
-
-type MainTab = 'home' | 'library' | 'recent'
 type GenreState = 'none' | 'include' | 'exclude'
 
 const GENRES = [
@@ -52,6 +42,7 @@ const INJECTED_BEFORE_CONTENT = `
 true;
 `
 
+// [복구됨] 화면에 렌더링된 Shadow DOM 본문을 추출하는 스크립트
 const EXTRACT_OPENED_SHADOW_JS = `
 (function() { 
   var checkCount = 0; 
@@ -97,11 +88,9 @@ const buildGenreParam = (genreStates: Record<string, GenreState>): string => {
   return parts.length > 0 ? `&g=${encodeURIComponent(parts.join(','))}` : ''
 }
 
-const makeFetchNovelsJS = (page: number, status: string, genreStates: Record<string, GenreState>, search: string = '') => {
+const makeFetchNovelsJS = (page: number, status: string, genreStates: Record<string, GenreState>) => {
   const genreParam = buildGenreParam(genreStates)
-  const searchParam = search ? `&q=${encodeURIComponent(search)}` : ''
-  // pageSize를 20으로 고정하여 체크 로직과 통일
-  const url = `/api/novel-list?status=${status}${genreParam}${searchParam}&page=${page}&pageSize=20&withTotal=1`
+  const url = `/api/novel-list?status=${status}${genreParam}&page=${page}&pageSize=20&withTotal=1`
   return `
   (function() {
     fetch('${url}', { headers: { 'Accept': 'application/json' } })
@@ -154,13 +143,8 @@ export default function App() {
   const [showChallenge, setShowChallenge] = useState(false)
   const [novels, setNovels] = useState<Novel[]>([])
   const [page, setPage] = useState(1)
-  const [hasMore, setHasMore] = useState(true) // 더 가져올 데이터가 있는지 여부
   const [novelStatus, setNovelStatus] = useState('ongoing-or-hiatus')
   const [genreStates, setGenreStates] = useState<Record<string, GenreState>>({})
-  
-  const [searchQuery, setSearchQuery] = useState('')
-  const [appliedSearchQuery, setAppliedSearchQuery] = useState('')
-
   const [showGenreModal, setShowGenreModal] = useState(false)
   const [isMoreLoading, setIsMoreLoading] = useState(false)
   const [selectedNovel, setSelectedNovel] = useState<Novel | null>(null)
@@ -168,60 +152,29 @@ export default function App() {
   const [novelDetail, setNovelDetail] = useState<NovelDetail | null>(null)
   const [selectedEpisode, setSelectedEpisode] = useState<Episode | null>(null)
   const [readerText, setReaderText] = useState('')
-  const [mainTab, setMainTab] =
-  useState<MainTab>('home')
-  const [library, setLibrary] =
-  useState<Record<string, LibraryItem>>({})
+  const [readHistory, setReadHistory] = useState<Record<string, Episode>>({})
   const fetchedRef = useRef(false)
-const libraryNovels: LibraryItem[] =
-  Object.values(library)
-
-const recentNovels: LibraryItem[] =
-  [...Object.values(library)].sort(
-    (a, b) =>
-      b.lastReadAt - a.lastReadAt
-  )
 
   useEffect(() => {
-  (async () => {
-    try {
-      const savedLibrary =
-        await AsyncStorage.getItem(
-          'novelLibrary'
-        )
+    (async () => {
+      try {
+        const saved = await AsyncStorage.getItem('novelReadHistory')
+        if (saved) setReadHistory(JSON.parse(saved))
+      } catch (e) { console.log(e) }
+    })()
+  }, [])
 
-      if (savedLibrary) {
-        setLibrary(JSON.parse(savedLibrary))
-      }
-    } catch (e) {
-      console.log(e)
-    }
-  })()
-}, [])
-
-  const reloadNovels = (status: string, states: Record<string, GenreState>, search: string) => {
+  const reloadNovels = (status: string, states: Record<string, GenreState>) => {
     setNovels([])
     setPage(1)
-    setHasMore(true) // 새로운 검색/필터 시 리셋
     setStep('loading')
-    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, status, states, search))
+    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, status, states))
   }
 
   const switchStatus = (status: string) => {
     if (status === novelStatus) return
     setNovelStatus(status)
-    reloadNovels(status, genreStates, appliedSearchQuery)
-  }
-
-  const handleSearch = () => {
-    setAppliedSearchQuery(searchQuery)
-    reloadNovels(novelStatus, genreStates, searchQuery)
-  }
-
-  const clearSearch = () => {
-    setSearchQuery('')
-    setAppliedSearchQuery('')
-    reloadNovels(novelStatus, genreStates, '')
+    reloadNovels(status, genreStates)
   }
 
   const toggleGenre = (value: string) => {
@@ -236,131 +189,27 @@ const recentNovels: LibraryItem[] =
 
   const applyGenres = () => {
     setShowGenreModal(false)
-    reloadNovels(novelStatus, genreStates, appliedSearchQuery)
+    reloadNovels(novelStatus, genreStates)
   }
 
   const clearGenres = () => {
-  setGenreStates({})
-}
-    const persistLibrary = async (
-  data: Record<string, LibraryItem>
-) => {
-  try {
-    await AsyncStorage.setItem(
-      'novelLibrary',
-      JSON.stringify(data)
-    )
-  } catch (e) {
-    console.log(e)
+    setGenreStates({})
   }
-}
 
-const addToLibrary = async (
-  novel: Novel
-) => {
-  try {
-    const updated = {
-      ...library,
-      [novel.id]: {
-        ...(library[novel.id] || {}),
-        novel,
-        addedAt:
-          library[novel.id]?.addedAt ||
-          Date.now(),
-        lastReadAt:
-          library[novel.id]
-            ?.lastReadAt || Date.now(),
-        readEpisodes:
-          library[novel.id]
-            ?.readEpisodes || [],
-        category:
-          library[novel.id]
-            ?.category || 'reading',
-      },
-    }
-
-    setLibrary(updated)
-
-await persistLibrary(updated)
-  } catch (e) {
-    console.log(e)
+  const saveReadHistory = async (novelId: string, episode: Episode) => {
+    try {
+      const newHistory = { ...readHistory, [novelId]: episode }
+      setReadHistory(newHistory)
+      await AsyncStorage.setItem('novelReadHistory', JSON.stringify(newHistory))
+    } catch (e) { console.log(e) }
   }
-}
-
-const removeFromLibrary = async (
-  novelId: string
-) => {
-  try {
-    const updated = {
-      ...library,
-    }
-
-    delete updated[novelId]
-
-    setLibrary(updated)
-
-await persistLibrary(updated)
-  } catch (e) {
-    console.log(e)
-  }
-}
-
-  const updateReadingProgress = async (
-  novel: Novel,
-  episode: Episode
-) => {
-  try {
-    const existing = library[novel.id]
-
-    const alreadyRead =
-      existing?.readEpisodes?.includes(
-        episode.id
-      )
-
-    const updated = {
-      ...library,
-      [novel.id]: {
-        novel,
-        addedAt:
-          existing?.addedAt || Date.now(),
-        lastEpisode: episode,
-        lastReadAt: Date.now(),
-        readEpisodes: alreadyRead
-          ? existing.readEpisodes
-          : [
-              ...(existing?.readEpisodes ||
-                []),
-              episode.id,
-            ],
-        category:
-          existing?.category || 'reading',
-      },
-    }
-
-    setLibrary(updated)
-
-    await persistLibrary(updated)
-  } catch (e) {
-    console.log(e)
-  }
-}
 
   const onMessage = (event: any) => {
     try {
       const msg = JSON.parse(event.nativeEvent.data)
       if (msg.type === 'novels') {
-        const newNovels = msg.data.novels || []
-        
-        // 데이터가 20개(pageSize)보다 적으면 다음 페이지가 없는 것으로 간주
-        if (newNovels.length < 20) {
-          setHasMore(false)
-        } else {
-          setHasMore(true)
-        }
-
-        if (msg.page === 1) setNovels(newNovels)
-        else setNovels(prev => [...prev, ...newNovels])
-        
+        if (msg.page === 1) setNovels(msg.data.novels || [])
+        else setNovels(prev => [...prev, ...(msg.data.novels || [])])
         setPage(msg.page)
         setIsMoreLoading(false)
         setStep('list')
@@ -374,7 +223,6 @@ await persistLibrary(updated)
       } else if (msg.type === 'error') {
         console.log('에러:', msg.message)
         setIsMoreLoading(false)
-        setHasMore(false) // 에러 발생 시 추가 로딩 중단
         if (step === 'loading') setStep('list')
       }
     } catch (e) { console.log('파싱 에러', e) }
@@ -384,46 +232,38 @@ await persistLibrary(updated)
     const isChallenge = navState.title?.includes('Just a moment') || navState.url.includes('challenges.cloudflare.com') || (navState.loading && navState.title === '');
     setShowChallenge(isChallenge)
     
+    // API 데이터 로딩 감지
     if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes('sbxh1.com')) {
       fetchedRef.current = true
-      webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates, appliedSearchQuery))
+      webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates))
     }
 
+    // [복구됨] 독서 페이지 진입 시 화면 본문 추출 스크립트 실행
     if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5) {
       webviewRef.current?.injectJavaScript(EXTRACT_OPENED_SHADOW_JS);
     }
   }
 
   const loadMoreNovels = () => {
-    // 이미 로딩 중이거나, 더 이상 데이터가 없으면 중단
-    if (isMoreLoading || !hasMore || step !== 'list') return
+    if (isMoreLoading || step !== 'list') return
     setIsMoreLoading(true)
-    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(page + 1, novelStatus, genreStates, appliedSearchQuery))
+    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(page + 1, novelStatus, genreStates))
   }
 
-  const fetchEpisodes = (
-  novel: Novel
-) => {
-  if (!webviewRef.current)
-    return
+  const fetchEpisodes = (novel: Novel) => {
+    setSelectedNovel(novel)
+    setStep('loading')
+    setNovelDetail(null)
+    webviewRef.current?.injectJavaScript(makeFetchEpisodesJS(novel.id))
+  }
 
-  setSelectedNovel(novel)
-
-  webviewRef.current.injectJavaScript(
-    makeFetchEpisodesJS(novel.id)
-  )
-}
-const openNovel = (
-  novel: Novel
-) => {
-  fetchEpisodes(novel)
-}
   const openReader = (episode: Episode) => {
-    if (selectedNovel) updateReadingProgress(selectedNovel, episode)
+    if (selectedNovel) saveReadHistory(selectedNovel.id, episode)
     setSelectedEpisode(episode)
     setStep('loading')
     setReaderText('')
     
+    // [복구됨] fetch 대신 웹뷰 자체를 에피소드 주소로 이동
     const targetUrl = episode.href.startsWith('http') ? episode.href : `${BASE}${episode.href}`
     webviewRef.current?.injectJavaScript(`window.location.href = "${targetUrl}";`)
   }
@@ -431,9 +271,7 @@ const openNovel = (
   const currentEpIndex = selectedEpisode ? episodes.findIndex(ep => ep.id === selectedEpisode.id) : -1
   const hasPrev = currentEpIndex < episodes.length - 1 && currentEpIndex !== -1
   const hasNext = currentEpIndex > 0
-  const activeGenreCount = Object.values(genreStates)
-  .filter(s => s !== 'none')
-  .length
+  const activeGenreCount = Object.values(genreStates).filter(s => s !== 'none').length
 
   return (
     <SafeAreaView style={styles.container}>
@@ -456,6 +294,7 @@ const openNovel = (
         />
       </View>
 
+      {/* 장르 선택 모달 */}
       <Modal visible={showGenreModal} animationType="slide" presentationStyle="pageSheet">
         <SafeAreaView style={styles.container}>
           <View style={styles.modalHeader}>
@@ -514,31 +353,31 @@ const openNovel = (
           )}
 
           {step === 'reader' && selectedEpisode && (
-  <View style={styles.container}>
-    <TouchableOpacity style={styles.backBtn} onPress={() => setStep('episodes')}>
-      <Text style={styles.backText}>← 목록</Text>
-    </TouchableOpacity>
-    <ScrollView style={styles.readerScroll} contentContainerStyle={styles.readerContent}>
-      <Text style={styles.readerText}>{readerText}</Text>
-                <View style={styles.bottomNav}> 
-        <TouchableOpacity
-          style={[styles.navButton, !hasPrev && styles.disabledBtn]}
-          disabled={!hasPrev}
-          onPress={() => openReader(episodes[currentEpIndex + 1])}
-        >
-          <Text style={[styles.navButtonText, !hasPrev && styles.disabledBtnText]}>이전화</Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[styles.navButton, !hasNext && styles.disabledBtn]}
-          disabled={!hasNext}
-          onPress={() => openReader(episodes[currentEpIndex - 1])}
-        >
-          <Text style={[styles.navButtonText, !hasNext && styles.disabledBtnText]}>다음화</Text>
-        </TouchableOpacity>
-      </View>
-    </ScrollView>
-  </View>
-)}
+            <View style={styles.container}>
+              <TouchableOpacity style={styles.backBtn} onPress={() => setStep('episodes')}>
+                <Text style={styles.backText}>← 목록</Text>
+              </TouchableOpacity>
+              <ScrollView style={styles.readerScroll} contentContainerStyle={styles.readerContent}>
+                <Text style={styles.readerText}>{readerText}</Text>
+                <View style={styles.bottomNav}>
+                  <TouchableOpacity
+                    style={[styles.navButton, !hasPrev && styles.disabledBtn]}
+                    disabled={!hasPrev}
+                    onPress={() => openReader(episodes[currentEpIndex + 1])}
+                  >
+                    <Text style={[styles.navButtonText, !hasPrev && styles.disabledBtnText]}>이전화</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.navButton, !hasNext && styles.disabledBtn]}
+                    disabled={!hasNext}
+                    onPress={() => openReader(episodes[currentEpIndex - 1])}
+                  >
+                    <Text style={[styles.navButtonText, !hasNext && styles.disabledBtnText]}>다음화</Text>
+                  </TouchableOpacity>
+                </View>
+              </ScrollView>
+            </View>
+          )}
 
           {step === 'episodes' && selectedNovel && (
             <View style={styles.container}>
@@ -556,71 +395,19 @@ const openNovel = (
                     </View>
                   )}
                 </View>
-                <View style={styles.actionRow}><TouchableOpacity
-  style={[
-    styles.libraryManageButton,
-    library[selectedNovel.id] &&
-      styles.libraryRemoveButton,
-  ]}
-  onPress={() => {
-    if (library[selectedNovel.id]) {
-      removeFromLibrary(
-        selectedNovel.id
-      )
-    } else {
-      addToLibrary(selectedNovel)
-    }
-  }}
->
-  <Text
-    style={
-      styles.libraryManageButtonText
-    }
-  >
-    {library[selectedNovel.id]
-      ? '라이브러리 제거'
-      : '라이브러리 추가'}
-  </Text>
-</TouchableOpacity>
+                <View style={styles.actionRow}>
                   <TouchableOpacity style={styles.actionButton} onPress={() => openReader(episodes[episodes.length - 1])}>
                     <Text style={styles.actionButtonText}>1화부터</Text>
                   </TouchableOpacity>
-                  {library[selectedNovel.id] && (
-                    <TouchableOpacity
-  style={[
-    styles.actionButton,
-    styles.resumeButton
-  ]}
-  onPress={() => {
-    const lastEpisode =
-      selectedNovel
-        ? library[selectedNovel.id]
-            ?.lastEpisode
-        : null
-
-    if (lastEpisode) {
-      openReader(lastEpisode)
-    } else if (episodes.length > 0) {
-      openReader(episodes[0])
-    }
-  }}
->
-  <Text style={styles.resumeButtonText}>
-    이어서 보기 (
-    {selectedNovel &&
-    library[selectedNovel.id]
-      ?.lastEpisode?.num
-      ? library[selectedNovel.id]
-          ?.lastEpisode?.num
-      : '1화'}
-    )
-  </Text>
-</TouchableOpacity>
+                  {readHistory[selectedNovel.id] && (
+                    <TouchableOpacity style={[styles.actionButton, styles.resumeButton]} onPress={() => openReader(readHistory[selectedNovel.id])}>
+                      <Text style={styles.resumeButtonText}>이어서 보기 ({readHistory[selectedNovel.id].num})</Text>
+                    </TouchableOpacity>
                   )}
                 </View>
                 {episodes.map((item) => (
                   <TouchableOpacity key={item.id} style={styles.card} onPress={() => openReader(item)}>
-                    <Text style={[styles.novelTitle, library[selectedNovel.id]?.readEpisodes?.includes(item.id) && styles.readNovelTitle]}>
+                    <Text style={[styles.novelTitle, readHistory[selectedNovel.id]?.id === item.id && styles.readNovelTitle]}>
                       {item.num} {item.title}
                     </Text>
                     <Text style={styles.novelAuthor}>{item.date}</Text>
@@ -632,70 +419,6 @@ const openNovel = (
 
           {step === 'list' && (
             <View style={styles.container}>
-              <View style={styles.mainTabRow}>
-  <TouchableOpacity
-    style={[
-      styles.mainTab,
-      mainTab === 'home' &&
-        styles.mainTabActive,
-    ]}
-    onPress={() =>
-      setMainTab('home')
-    }
-  >
-    <Text
-      style={[
-        styles.mainTabText,
-        mainTab === 'home' &&
-          styles.mainTabTextActive,
-      ]}
-    >
-      홈
-    </Text>
-  </TouchableOpacity>
-
-  <TouchableOpacity
-    style={[
-      styles.mainTab,
-      mainTab === 'library' &&
-        styles.mainTabActive,
-    ]}
-    onPress={() =>
-      setMainTab('library')
-    }
-  >
-    <Text
-      style={[
-        styles.mainTabText,
-        mainTab === 'library' &&
-          styles.mainTabTextActive,
-      ]}
-    >
-      라이브러리
-    </Text>
-  </TouchableOpacity>
-
-  <TouchableOpacity
-    style={[
-      styles.mainTab,
-      mainTab === 'recent' &&
-        styles.mainTabActive,
-    ]}
-    onPress={() =>
-      setMainTab('recent')
-    }
-  >
-    <Text
-      style={[
-        styles.mainTabText,
-        mainTab === 'recent' &&
-          styles.mainTabTextActive,
-      ]}
-    >
-      최근 감상
-    </Text>
-  </TouchableOpacity>
-</View>
               <View style={styles.listHeaderRow}>
                 <Text style={styles.listTitle}>📚 NTK 소설</Text>
                 <View style={styles.tabContainer}>
@@ -712,28 +435,6 @@ const openNovel = (
                     <Text style={[styles.tabText, novelStatus === 'completed' && styles.tabTextActive]}>완결</Text>
                   </TouchableOpacity>
                 </View>
-              </View>
-
-              <View style={styles.searchContainer}>
-                <TextInput
-                  style={styles.searchInput}
-                  placeholder="소설 제목 검색..."
-                  value={searchQuery}
-                  onChangeText={setSearchQuery}
-                  onSubmitEditing={handleSearch}
-                  returnKeyType="search"
-                  autoCorrect={false}
-                  autoCapitalize="none"
-                />
-                {appliedSearchQuery ? (
-                  <TouchableOpacity onPress={clearSearch} style={styles.clearSearchBtn}>
-                    <Text style={styles.clearSearchText}>✕</Text>
-                  </TouchableOpacity>
-                ) : (
-                  <TouchableOpacity onPress={handleSearch} style={styles.searchBtn}>
-                    <Text style={styles.searchBtnText}>검색</Text>
-                  </TouchableOpacity>
-                )}
               </View>
 
               <TouchableOpacity
@@ -758,7 +459,7 @@ const openNovel = (
                           const newStates = { ...genreStates }
                           delete newStates[value]
                           setGenreStates(newStates)
-                          reloadNovels(novelStatus, newStates, appliedSearchQuery)
+                          reloadNovels(novelStatus, newStates)
                         }}
                       >
                         <Text style={styles.selectedGenreTagText}>
@@ -770,90 +471,19 @@ const openNovel = (
                 </ScrollView>
               )}
 
-              {mainTab === 'home' && (
-<FlatList<Novel>
-  data={novels}
-    keyExtractor={(item) => item.id}
-    renderItem={({ item }) => (
-      <TouchableOpacity
-        style={styles.card}
-        onPress={() =>
-          openNovel(item)
-        }
-      >
-        <Text style={styles.novelTitle}>
-          {item.title}
-        </Text>
-
-        <Text style={styles.novelAuthor}>
-          {item.author}
-        </Text>
-      </TouchableOpacity>
-    )}
-  />
-)}
-
-{mainTab === 'library' && (
-<FlatList<LibraryItem>
-  data={libraryNovels}
-    keyExtractor={(item) => item.novel.id}
-    ListEmptyComponent={
-      <Text style={styles.emptyText}>
-        라이브러리가 비어있습니다.
-      </Text>
-    }
-    renderItem={({ item }) => (
-      <TouchableOpacity
-        style={styles.card}
-        onPress={() =>
-          openNovel(item.novel)
-        }
-      >
-        <Text style={styles.novelTitle}>
-          {item.novel.title}
-        </Text>
-
-        <Text style={styles.novelAuthor}>
-          마지막 읽은 화:
-          {' '}
-          {item.lastEpisode?.num ||
-            '없음'}
-        </Text>
-      </TouchableOpacity>
-    )}
-  />
-)}
-
-{mainTab === 'recent' && (
-<FlatList<LibraryItem>
-  data={recentNovels}
-    keyExtractor={(item) => item.novel.id}
-    ListEmptyComponent={
-      <Text style={styles.emptyText}>
-        최근 감상 기록이 없습니다.
-      </Text>
-    }
-    renderItem={({ item }) => (
-      <TouchableOpacity
-        style={styles.card}
-        onPress={() =>
-          openNovel(item.novel)
-        }
-      >
-        <Text style={styles.novelTitle}>
-          {item.novel.title}
-        </Text>
-
-        <Text style={styles.novelAuthor}>
-          최근 읽은 화:
-          {' '}
-          {item.lastEpisode?.num ||
-            '없음'}
-        </Text>
-      </TouchableOpacity>
-    )}
-  />
-)}
+              <FlatList
+                data={novels}
+                keyExtractor={(item, index) => item.id + index}
+                renderItem={({ item }) => (
+                  <TouchableOpacity style={styles.card} onPress={() => fetchEpisodes(item)}>
+                    <Text style={styles.novelTitle}>{item.title}</Text>
+                    <Text style={styles.novelAuthor}>{item.author} · {item.genre} · {item.episodeCount}화</Text>
+                  </TouchableOpacity>
+                )}
+                onEndReached={loadMoreNovels}
+                onEndReachedThreshold={0.5}
+                ListFooterComponent={isMoreLoading ? <ActivityIndicator style={{ margin: 20 }} /> : null}
+              />
             </View>
           )}
         </View>
@@ -875,12 +505,6 @@ const styles = StyleSheet.create({
   tabActive: { backgroundColor: '#fff', elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.2, shadowRadius: 1 },
   tabText: { fontSize: 13, color: '#888', fontWeight: 'bold' },
   tabTextActive: { color: '#007AFF' },
-  searchContainer: { flexDirection: 'row', paddingHorizontal: 16, marginBottom: 12, alignItems: 'center' },
-  searchInput: { flex: 1, backgroundColor: '#f0f0f0', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15 },
-  searchBtn: { marginLeft: 8, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: '#007AFF', borderRadius: 8 },
-  searchBtnText: { color: '#fff', fontWeight: '600', fontSize: 14 },
-  clearSearchBtn: { marginLeft: 8, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: '#FF3B30', borderRadius: 8 },
-  clearSearchText: { color: '#fff', fontWeight: 'bold', fontSize: 14 },
   genreFilterBtn: { marginHorizontal: 16, marginBottom: 8, paddingVertical: 8, paddingHorizontal: 14, backgroundColor: '#f0f0f0', borderRadius: 20, alignSelf: 'flex-start' },
   genreFilterBtnActive: { backgroundColor: '#007AFF' },
   genreFilterText: { fontSize: 13, color: '#333', fontWeight: '600' },
@@ -927,55 +551,4 @@ const styles = StyleSheet.create({
   navButtonText: { color: '#fff', fontWeight: 'bold' },
   disabledBtn: { backgroundColor: '#f0f0f0' },
   disabledBtnText: { color: '#aaa' },
-  mainTabRow: {
-  flexDirection: 'row',
-  paddingHorizontal: 16,
-  marginBottom: 12,
-  gap: 8,
-},
-
-mainTab: {
-  flex: 1,
-  paddingVertical: 10,
-  borderRadius: 12,
-  backgroundColor: '#f0f0f0',
-  alignItems: 'center',
-},
-
-mainTabActive: {
-  backgroundColor: '#007AFF',
-},
-
-mainTabText: {
-  fontWeight: '600',
-  color: '#666',
-},
-
-mainTabTextActive: {
-  color: '#fff',
-},
-
-libraryManageButton: {
-  marginHorizontal: 16,
-  marginBottom: 12,
-  paddingVertical: 12,
-  borderRadius: 10,
-  alignItems: 'center',
-  backgroundColor: '#007AFF',
-},
-
-libraryRemoveButton: {
-  backgroundColor: '#FF3B30',
-},
-
-libraryManageButtonText: {
-  color: '#fff',
-  fontWeight: 'bold',
-},
-
-emptyText: {
-  textAlign: 'center',
-  marginTop: 40,
-  color: '#999',
-  fontSize: 16,}
 })
