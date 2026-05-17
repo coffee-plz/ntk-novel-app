@@ -225,7 +225,6 @@ export default function App() {
   const [scrollProgress, setScrollProgress] = useState(0) 
   const isSliderMoving = useRef(false) 
 
-  // 💡 [추가] 독서 위치 실시간 저장 및 복구 로직
   const saveReadingPosition = async (yOffset: number) => {
     if (!selectedNovel || !selectedEpisode) return;
     const storageKey = `SAVED_POS_${selectedNovel.id}_${selectedEpisode.id}`;
@@ -693,6 +692,26 @@ export default function App() {
 
           {step === 'reader' && selectedEpisode && (
             <View style={{ flex: 1, position: 'relative' }}>
+              
+              {/* 💡 [수정] 자연스러운 터치를 위해 contentContainerStyle의 상하단 패딩을 고정하고 상하단 Bar는 글자 위에 독립되게 배치 */}
+              <ScrollView 
+                ref={readerScrollRef}
+                style={styles.readerScroll} 
+                contentContainerStyle={styles.readerContentFixed}
+                scrollEventThrottle={16}
+                onScroll={(event) => {
+                  handleScrollEvent(event);
+                  const yOffset = event.nativeEvent.contentOffset.y;
+                  saveReadingPosition(yOffset);
+                }}
+                onContentSizeChange={(w, h) => setContentHeight(h)}
+                onLayout={(e) => setScrollViewHeight(e.nativeEvent.layout.height)}
+              >
+                <TouchableOpacity activeOpacity={1} onPress={() => setShowReaderUI(!showReaderUI)}>
+                  <Text style={[styles.readerText, isDarkMode && styles.readerTextDark]}>{readerText}</Text>
+                </TouchableOpacity>
+              </ScrollView>
+
               {showReaderUI && (
                 <View style={[styles.readerHeaderBar, isDarkMode && styles.readerHeaderBarDark]}>
                   <TouchableOpacity style={styles.backBtn} onPress={() => setStep('episodes')}>
@@ -703,27 +722,6 @@ export default function App() {
                   </Text>
                 </View>
               )}
-
-              <ScrollView 
-                ref={readerScrollRef}
-                style={styles.readerScroll} 
-                contentContainerStyle={[
-                  styles.readerContent, 
-                  { paddingTop: showReaderUI ? 70 : 20, paddingBottom: showReaderUI ? 150 : 40 }
-                ]}
-                scrollEventThrottle={16}
-                onScroll={(event) => {
-                  handleScrollEvent(event);
-                  const yOffset = event.nativeEvent.contentOffset.y;
-                  saveReadingPosition(yOffset); // 💡 스크롤 위치 로컬 저장 연동
-                }}
-                onContentSizeChange={(w, h) => setContentHeight(h)}
-                onLayout={(e) => setScrollViewHeight(e.nativeEvent.layout.height)}
-              >
-                <TouchableOpacity activeOpacity={1} onPress={() => setShowReaderUI(!showReaderUI)}>
-                  <Text style={[styles.readerText, isDarkMode && styles.readerTextDark]}>{readerText}</Text>
-                </TouchableOpacity>
-              </ScrollView>
 
               {showReaderUI && (
                 <View style={[styles.bottomControlPanel, isDarkMode && styles.bottomControlPanelDark]}>
@@ -1025,7 +1023,10 @@ const styles = StyleSheet.create({
   readNovelTitle: { color: '#007AFF' },
   novelAuthor: { fontSize: 14, color: '#666', marginTop: 2 },
   readerScroll: { flex: 1 },
-  readerContent: { padding: 20, paddingBottom: 60 },
+  
+  // 💡 [수정] UI 토글 시 글자 움직임(흔들림)을 완벽히 방지하는 고정 고해상도 패딩 레이아웃
+  readerContentFixed: { paddingHorizontal: 20, paddingTop: 80, paddingBottom: 160 },
+  
   readerText: { fontSize: 17, lineHeight: 28, color: '#222' },
   actionRow: { flexDirection: 'row', padding: 16, gap: 10 },
   actionButton: { flex: 1, backgroundColor: '#f0f0f0', paddingVertical: 12, borderRadius: 8, alignItems: 'center' },
