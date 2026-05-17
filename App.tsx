@@ -10,7 +10,6 @@ interface Episode { id: string; num: string; title: string; date: string; href: 
 interface NovelDetail { description: string; tags: string; thumbnail: string; }
 type FilterState = 'none' | 'include' | 'exclude'
 
-// 💡 새롭게 개편된 3가지 층 (장르, 플랫폼, 태그) 데이터 구조 정의
 const FILTER_DATA = {
   genres: [
     { label: '판타지', value: 'fantasy' }, { label: '무협', value: 'wuxia' }, { label: '현대', value: 'modern' },
@@ -100,7 +99,6 @@ const EXTRACT_OPENED_SHADOW_JS = `
 true;
 `
 
-// 💡 3개 계층(g, p, t)의 파라미터를 각각 조립하는 로직 구현
 const buildFilterParams = (
   genreStates: Record<string, FilterState>,
   platformStates: Record<string, FilterState>,
@@ -194,12 +192,10 @@ export default function App() {
   const [hasMore, setHasMore] = useState(true)
   const [novelStatus, setNovelStatus] = useState('favorites') 
   
-  // 💡 3대 대분류 필터를 독립적으로 관리하도록 상태 분리
   const [genreStates, setGenreStates] = useState<Record<string, FilterState>>({})
   const [platformStates, setPlatformStates] = useState<Record<string, FilterState>>({})
   const [tagStates, setTagStates] = useState<Record<string, FilterState>>({})
   
-  // 모달 내부에서 활성화된 서브 탭 ('genres' | 'platforms' | 'tags')
   const [filterModalTab, setFilterModalTab] = useState<'genres' | 'platforms' | 'tags'>('genres')
 
   const [searchQuery, setSearchQuery] = useState('')
@@ -228,6 +224,35 @@ export default function App() {
   const [scrollViewHeight, setScrollViewHeight] = useState(0)
   const [scrollProgress, setScrollProgress] = useState(0) 
   const isSliderMoving = useRef(false) 
+
+  // 💡 [추가] 독서 위치 실시간 저장 및 복구 로직
+  const saveReadingPosition = async (yOffset: number) => {
+    if (!selectedNovel || !selectedEpisode) return;
+    const storageKey = `SAVED_POS_${selectedNovel.id}_${selectedEpisode.id}`;
+    try {
+      await AsyncStorage.setItem(storageKey, String(yOffset));
+    } catch (e) { console.log(e); }
+  };
+
+  const loadReadingPosition = async () => {
+    if (!selectedNovel || !selectedEpisode) return;
+    const storageKey = `SAVED_POS_${selectedNovel.id}_${selectedEpisode.id}`;
+    try {
+      const savedOffset = await AsyncStorage.getItem(storageKey);
+      if (savedOffset !== null && readerScrollRef.current) {
+        const offsetNumber = parseFloat(savedOffset);
+        setTimeout(() => {
+          readerScrollRef.current?.scrollTo({ y: offsetNumber, animated: false });
+        }, 180);
+      }
+    } catch (e) { console.log(e); }
+  };
+
+  useEffect(() => {
+    if (step === 'reader' && readerText) {
+      loadReadingPosition();
+    }
+  }, [step, readerText]);
 
   useEffect(() => {
     (async () => {
@@ -303,7 +328,6 @@ export default function App() {
     reloadNovels(novelStatus, genreStates, platformStates, tagStates, '')
   }
 
-  // 💡 선택한 탭에 따라 상태 필터를 토글하는 공용 함수로 개편
   const toggleFilterItem = (tab: 'genres' | 'platforms' | 'tags', value: string) => {
     const setter = tab === 'genres' ? setGenreStates : tab === 'platforms' ? setPlatformStates : setTagStates
     setter(prev => {
@@ -335,7 +359,6 @@ export default function App() {
     delete newStates[value]
     setter(newStates)
     
-    // 제거 즉시 새로고침 반영
     const nextGenres = tab === 'genres' ? newStates : genreStates
     const nextPlatforms = tab === 'platforms' ? newStates : platformStates
     const nextTags = tab === 'tags' ? newStates : tagStates
@@ -504,7 +527,6 @@ export default function App() {
   const hasPrev = currentEpIndex < episodes.length - 1 && currentEpIndex !== -1
   const hasNext = currentEpIndex > 0
   
-  // 전체 총 활성화된 필터 개수 계산
   const activeGenreCount = Object.values(genreStates).filter(s => s !== 'none').length
   const activePlatformCount = Object.values(platformStates).filter(s => s !== 'none').length
   const activeTagCount = Object.values(tagStates).filter(s => s !== 'none').length
@@ -516,7 +538,6 @@ export default function App() {
     <SafeAreaView style={[styles.container, isDarkMode && styles.containerDark]}>
       <StatusBar style={isDarkMode ? "light" : "dark"} />
 
-      {/* Cloudflare 인증용 웹뷰 */}
       <View style={showChallenge ? styles.webviewVisible : styles.webviewHidden}>
         <WebView
           key={clearCacheKey}
@@ -537,7 +558,6 @@ export default function App() {
         />
       </View>
 
-      {/* 💡 3단 구조 통합 고급 필터 모달 */}
       <Modal visible={showGenreModal} animationType="slide" presentationStyle="pageSheet">
         <SafeAreaView style={[styles.container, isDarkMode && styles.containerDark]}>
           <View style={[styles.modalHeader, isDarkMode && styles.modalHeaderDark]}>
@@ -550,7 +570,6 @@ export default function App() {
             </TouchableOpacity>
           </View>
 
-          {/* 💡 대분류 3단 탭 인터페이스 구조 */}
           <View style={[styles.filterTabContainer, isDarkMode && styles.filterTabContainerDark]}>
             <TouchableOpacity 
               style={[styles.filterSubTab, filterModalTab === 'genres' && styles.filterSubTabActive]} 
@@ -612,7 +631,6 @@ export default function App() {
         </SafeAreaView>
       </Modal>
 
-      {/* 설정 모달 */}
       <Modal visible={showSettingsModal} animationType="fade" transparent={true}>
         <View style={styles.modalOverlay}>
           <View style={[styles.settingsBox, isDarkMode && styles.settingsBoxDark]}>
@@ -673,7 +691,6 @@ export default function App() {
             </View>
           )}
 
-          {/* 뷰어 화면 */}
           {step === 'reader' && selectedEpisode && (
             <View style={{ flex: 1, position: 'relative' }}>
               {showReaderUI && (
@@ -694,8 +711,12 @@ export default function App() {
                   styles.readerContent, 
                   { paddingTop: showReaderUI ? 70 : 20, paddingBottom: showReaderUI ? 150 : 40 }
                 ]}
-                onScroll={handleScrollEvent}
                 scrollEventThrottle={16}
+                onScroll={(event) => {
+                  handleScrollEvent(event);
+                  const yOffset = event.nativeEvent.contentOffset.y;
+                  saveReadingPosition(yOffset); // 💡 스크롤 위치 로컬 저장 연동
+                }}
                 onContentSizeChange={(w, h) => setContentHeight(h)}
                 onLayout={(e) => setScrollViewHeight(e.nativeEvent.layout.height)}
               >
@@ -746,49 +767,44 @@ export default function App() {
             </View>
           )}
 
-          {/* 에피소드 목록 화면 */}
-{step === 'episodes' && selectedNovel && (
-  <View style={{ flex: 1 }}>
-    {/* 👇 노치 및 상태바 대응 패딩(paddingTop: 40, height: 86)을 적용한 헤더 */}
-    <View style={[
-      styles.modalHeader, 
-      isDarkMode && styles.modalHeaderDark, 
-      { 
-        paddingHorizontal: 16, 
-        paddingTop: 10,      // 💡 시스템 상단바/노치 아래로 글자를 밀어내기 위한 여백 조정
-        height: 70,          // 💡 패딩이 늘어난 만큼 전체 헤더 높이 확장 (기존 56 -> 70)
-        borderBottomWidth: 1, 
-        flexDirection: 'row', 
-        alignItems: 'center', 
-        justifyContent: 'space-between' 
-      }
-    ]}>
-      {/* 왼쪽 상단: 이제 노치에 안 가려지고 확실히 보이는 뒤로가기 버튼 */}
-      <TouchableOpacity 
-        style={{ paddingVertical: 10, minWidth: 80, alignItems: 'flex-start' }} 
-        onPress={() => setStep('list')}
-      >
-        <Text style={[styles.backText, { fontSize: 16, fontWeight: '600' }]}>← 목록</Text>
-      </TouchableOpacity>
-      
-      {/* 중앙: 소설 제목 */}
-      <Text numberOfLines={1} style={[
-        { fontSize: 16, fontWeight: 'bold', flex: 1, textAlign: 'center', marginHorizontal: 8 }, 
-        isDarkMode ? styles.textDark : { color: '#333' }
-      ]}>
-        {selectedNovel.title}
-      </Text>
+          {step === 'episodes' && selectedNovel && (
+            <View style={{ flex: 1 }}>
+              <View style={[
+                styles.modalHeader, 
+                isDarkMode && styles.modalHeaderDark, 
+                { 
+                  paddingHorizontal: 16, 
+                  paddingTop: 10,      
+                  height: 70,          
+                  borderBottomWidth: 1, 
+                  flexDirection: 'row', 
+                  alignItems: 'center', 
+                  justifyContent: 'space-between' 
+                }
+              ]}>
+                <TouchableOpacity 
+                  style={{ paddingVertical: 10, minWidth: 80, alignItems: 'flex-start' }} 
+                  onPress={() => setStep('list')}
+                >
+                  <Text style={[styles.backText, { fontSize: 16, fontWeight: '600' }]}>← 목록</Text>
+                </TouchableOpacity>
+                
+                <Text numberOfLines={1} style={[
+                  { fontSize: 16, fontWeight: 'bold', flex: 1, textAlign: 'center', marginHorizontal: 8 }, 
+                  isDarkMode ? styles.textDark : { color: '#333' }
+                ]}>
+                  {selectedNovel.title}
+                </Text>
 
-      {/* 오른쪽 상단: 즐겨찾기 버튼 */}
-      <TouchableOpacity 
-        style={{ minWidth: 80, height: 48, justifyContent: 'center', alignItems: 'flex-end' }} 
-        onPress={() => toggleFavorite(selectedNovel)}
-      >
-        <Text style={{ fontSize: 22, textAlign: 'center' }}>
-          {favorites.some(fav => fav.id === selectedNovel.id) ? '⭐' : '☆'}
-        </Text>
-      </TouchableOpacity>
-    </View>
+                <TouchableOpacity 
+                  style={{ minWidth: 80, height: 48, justifyContent: 'center', alignItems: 'flex-end' }} 
+                  onPress={() => toggleFavorite(selectedNovel)}
+                >
+                  <Text style={{ fontSize: 22, textAlign: 'center' }}>
+                    {favorites.some(fav => fav.id === selectedNovel.id) ? '⭐' : '☆'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
 
               <ScrollView style={{ flex: 1 }}>
                 <View style={[styles.detailHeader, isDarkMode && styles.detailHeaderDark]}>
@@ -823,7 +839,6 @@ export default function App() {
             </View>
           )}
 
-          {/* 소설 탐색 목록 및 라이브러리 화면 */}
           {step === 'list' && (
             <View style={{ flex: 1 }}>
               <View style={styles.listHeaderRow}>
@@ -879,7 +894,6 @@ export default function App() {
                 )}
               </View>
 
-              {/* 💡 활성화된 3중 필터 총 개수 표시 버튼 */}
               <TouchableOpacity
                 style={[styles.genreFilterBtn, isDarkMode && styles.btnDarkGrey, totalActiveFilterCount > 0 && styles.genreFilterBtnActive]}
                 onPress={() => setShowGenreModal(true)}
@@ -889,10 +903,8 @@ export default function App() {
                 </Text>
               </TouchableOpacity>
 
-              {/* 💡 선택된 활성 필터 수평 스크롤 표시줄 개편 */}
               {totalActiveFilterCount > 0 && (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.selectedGenreRow}>
-                  {/* 장르 출력 */}
                   {Object.entries(genreStates).map(([value, state]) => {
                     const label = FILTER_DATA.genres.find(g => g.value === value)?.label
                     return (
@@ -901,7 +913,6 @@ export default function App() {
                       </TouchableOpacity>
                     )
                   })}
-                  {/* 플랫폼 출력 */}
                   {Object.entries(platformStates).map(([value, state]) => {
                     const label = FILTER_DATA.platforms.find(p => p.value === value)?.label
                     return (
@@ -910,7 +921,6 @@ export default function App() {
                       </TouchableOpacity>
                     )
                   })}
-                  {/* 태그 출력 */}
                   {Object.entries(tagStates).map(([value, state]) => {
                     const label = FILTER_DATA.tags.find(t => t.value === value)?.label
                     return (
@@ -1028,7 +1038,6 @@ const styles = StyleSheet.create({
   disabledBtnText: { color: '#aaa' },
   settingsToggleBtn: { padding: 8, backgroundColor: '#f0f0f0', borderRadius: 50 },
 
-  // 다크모드 스타일
   containerDark: { backgroundColor: '#121212' },
   textDark: { color: '#e0e0e0' },
   textDarkGrey: { color: '#888' },
@@ -1044,7 +1053,6 @@ const styles = StyleSheet.create({
   tabActiveDark: { backgroundColor: '#333' },
   searchInputDark: { backgroundColor: '#222', color: '#fff' },
 
-  // 설정 레이아웃
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', padding: 20 },
   settingsBox: { width: '100%', maxWidth: 340, backgroundColor: '#fff', borderRadius: 12, padding: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 5 },
   settingsBoxDark: { backgroundColor: '#1e1e1e' },
@@ -1075,7 +1083,6 @@ const styles = StyleSheet.create({
   readerSlider: { width: '100%', height: 40 },
   bottomNavRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 30, marginTop: 4 },
 
-  // 💡 새 필터용 추가 스타일
   filterTabContainer: { flexDirection: 'row', backgroundColor: '#f0f0f0', marginHorizontal: 16, marginTop: 10, borderRadius: 8, padding: 3 },
   filterTabContainerDark: { backgroundColor: '#222' },
   filterSubTab: { flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: 6 },
