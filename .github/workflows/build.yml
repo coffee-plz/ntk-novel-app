@@ -1,0 +1,37 @@
+name: iOS Local Build
+on: [push]
+
+jobs:
+  build:
+    runs-on: macos-latest  # 💡 GitHub가 무료로 제공하는 최신 macOS 가상 환경을 켭니다.
+    steps:
+      - name: 소스코드 가져오기
+        uses: actions/checkout@v3
+
+      - name: Node.js 세팅
+        uses: actions/setup-node@v3
+        with:
+          node-version: 18
+
+      - name: 의존성 라이브러리 설치
+        run: |
+          npm install
+          npm install -g expo-cli
+
+      - name: Expo 네이티브 폴더 추출 (Prebuild)
+        run: npx expo prebuild --platform ios
+
+      - name: Xcode 수동 컴파일 및 .ipa 생성
+        run: |
+          cd ios
+          xcodebuild -workspace *.xcworkspace -scheme * -configuration Release -sdk iphoneos -allowProvisioningUpdates CODE_SIGNING_ALLOWED=NO
+          # 서명 없이 빌드된 바이너리를 패키징하여 .ipa 형태로 강제 변환하는 과정
+          mkdir -p Payload
+          mv build/Release-iphoneos/*.app Payload/
+          zip -r ../app.ipa Payload
+          
+      - name: 완성된 .ipa 파일 업로드
+        uses: actions/upload-artifact@v3
+        with:
+          name: ios-app
+          path: app.ipa
