@@ -747,36 +747,48 @@ export default function App() {
           )}
 
           {/* 에피소드 목록 화면 */}
-          {step === 'episodes' && selectedNovel && (
-            <View style={{ flex: 1 }}>
-              <View style={[
-                styles.modalHeader, 
-                isDarkMode && styles.modalHeaderDark, 
-                { paddingHorizontal: 4, height: 56, borderBottomWidth: 1 }
-              ]}>
-                <TouchableOpacity 
-                  style={{ paddingHorizontal: 12, paddingVertical: 10 }} 
-                  onPress={() => setStep('list')}
-                >
-                  <Text style={[styles.backText, { fontSize: 16, fontWeight: '600' }]}>← 소설 목록</Text>
-                </TouchableOpacity>
-                
-                <Text numberOfLines={1} style={[
-                  { fontSize: 15, fontWeight: '600', maxWidth: '50%' }, 
-                  isDarkMode ? styles.textDark : { color: '#333' }
-                ]}>
-                  {selectedNovel.title}
-                </Text>
+{step === 'episodes' && selectedNovel && (
+  <View style={{ flex: 1 }}>
+    {/* 👇 노치 및 상태바 대응 패딩(paddingTop: 40, height: 86)을 적용한 헤더 */}
+    <View style={[
+      styles.modalHeader, 
+      isDarkMode && styles.modalHeaderDark, 
+      { 
+        paddingHorizontal: 16, 
+        paddingTop: 10,      // 💡 시스템 상단바/노치 아래로 글자를 밀어내기 위한 여백 조정
+        height: 70,          // 💡 패딩이 늘어난 만큼 전체 헤더 높이 확장 (기존 56 -> 70)
+        borderBottomWidth: 1, 
+        flexDirection: 'row', 
+        alignItems: 'center', 
+        justifyContent: 'space-between' 
+      }
+    ]}>
+      {/* 왼쪽 상단: 이제 노치에 안 가려지고 확실히 보이는 뒤로가기 버튼 */}
+      <TouchableOpacity 
+        style={{ paddingVertical: 10, minWidth: 80, alignItems: 'flex-start' }} 
+        onPress={() => setStep('list')}
+      >
+        <Text style={[styles.backText, { fontSize: 16, fontWeight: '600' }]}>← 목록</Text>
+      </TouchableOpacity>
+      
+      {/* 중앙: 소설 제목 */}
+      <Text numberOfLines={1} style={[
+        { fontSize: 16, fontWeight: 'bold', flex: 1, textAlign: 'center', marginHorizontal: 8 }, 
+        isDarkMode ? styles.textDark : { color: '#333' }
+      ]}>
+        {selectedNovel.title}
+      </Text>
 
-                <TouchableOpacity 
-                  style={{ width: 48, height: 48, justifyContent: 'center', alignItems: 'center' }} 
-                  onPress={() => toggleFavorite(selectedNovel)}
-                >
-                  <Text style={{ fontSize: 24, textAlign: 'center' }}>
-                    {favorites.some(fav => fav.id === selectedNovel.id) ? '⭐' : '☆'}
-                  </Text>
-                </TouchableOpacity>
-              </View>
+      {/* 오른쪽 상단: 즐겨찾기 버튼 */}
+      <TouchableOpacity 
+        style={{ minWidth: 80, height: 48, justifyContent: 'center', alignItems: 'flex-end' }} 
+        onPress={() => toggleFavorite(selectedNovel)}
+      >
+        <Text style={{ fontSize: 22, textAlign: 'center' }}>
+          {favorites.some(fav => fav.id === selectedNovel.id) ? '⭐' : '☆'}
+        </Text>
+      </TouchableOpacity>
+    </View>
 
               <ScrollView style={{ flex: 1 }}>
                 <View style={[styles.detailHeader, isDarkMode && styles.detailHeaderDark]}>
