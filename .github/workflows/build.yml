@@ -40,11 +40,11 @@ jobs:
         run: |
           cd ios
           xcodebuild -workspace *.xcworkspace \
-                     -scheme * \
+                     -scheme "ntknovelapp" \
                      -configuration Release \
                      -sdk iphoneos \
                      CODE_SIGNING_ALLOWED=NO \
-                     CODE_SIGN_ING_REQUIRED=NO \
+                     CODE_SIGNING_REQUIRED=NO \
                      clean build
                      
       # 6. 컴파일 완료된 .app 폴더를 LiveContainer가 인식할 수 있는 .ipa 파일 포맷으로 강제 크래프팅(압축)합니다.
@@ -61,4 +61,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ios-app-binary
-          path: ntk-viewer.ipa
+          path: ntk-viewer.ipaㅁ
