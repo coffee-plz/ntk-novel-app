@@ -11,7 +11,6 @@ interface Episode { id: string; num: string; title: string; date: string; href: 
 interface NovelDetail { description: string; tags: string; thumbnail: string; }
 
 /** 웹 주입 스크립트 **/
-
 const INJECTED_BEFORE_CONTENT = `
 (function() {
   const originalAttachShadow = Element.prototype.attachShadow;
@@ -23,17 +22,30 @@ const INJECTED_BEFORE_CONTENT = `
 true;
 `;
 
-const makeFetchNovelsJS = (page: number) => `
-(function() {
-  fetch('/api/novel-list?page=${page}&pageSize=20', { headers: { 'Accept': 'application/json' } })
-  .then(r => r.json())
-  .then(data => { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'novels', data: data, page: ${page} })); })
-  .catch(e => { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message })); });
-})();
-true;
-`;
+// [수정됨] 확인된 API 파라미터 (status, g, withTotal) 적용
+const makeFetchNovelsJS = (page: number, isEnd: boolean) => {
+  const status = isEnd ? 'completed' : 'ongoing-or-hiatus';
+  // 필요 시 g=fantasy 등을 추가할 수 있도록 구조화
+  const url = `/api/novel-list?status=${status}&page=${page}&pageSize=20&withTotal=1`;
+  
+  return `
+  (function() {
+    fetch('${url}', { headers: { 'Accept': 'application/json' } })
+    .then(r => r.json())
+    .then(data => { 
+      window.ReactNativeWebView.postMessage(JSON.stringify({ 
+        type: 'novels', 
+        data: data, 
+        page: ${page},
+        isEndMode: ${isEnd}
+      })); 
+    })
+    .catch(e => { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message })); });
+  })();
+  true;
+  `;
+};
 
-// [수정됨] 상세 정보(줄거리, 장르) 추출 클래스명 최적화
 const makeFetchEpisodesJS = (novelId: string) => `
 (function() {
   fetch('/novel/${novelId}')
@@ -41,7 +53,6 @@ const makeFetchEpisodesJS = (novelId: string) => `
   .then(html => {
     var parser = new DOMParser();
     var doc = parser.parseFromString(html, 'text/html');
-    
     var info = {
       description: doc.querySelector('.nd-desc')?.innerText.trim() || '줄거리 정보가 없습니다.',
       thumbnail: doc.querySelector('.nd-summary img, .hero-v2-cover img')?.src || '',
@@ -112,6 +123,7 @@ export default function App() {
   const [showChallenge, setShowChallenge] = useState(false)
   const [novels, setNovels] = useState<Novel[]>([])
   const [page, setPage] = useState(1)
+  const [isEndMode, setIsEndMode] = useState(false)
   const [isMoreLoading, setIsMoreLoading] = useState(false)
   const [selectedNovel, setSelectedNovel] = useState<Novel | null>(null)
   const [episodes, setEpisodes] = useState<Episode[]>([])
@@ -130,6 +142,16 @@ export default function App() {
     })();
   }, [])
 
+  // 탭 변경 시 리스트 초기화 및 재요청 로직
+  const switchMode = (isEnd: boolean) => {
+    if (isEnd === isEndMode) return;
+    setIsEndMode(isEnd);
+    setNovels([]);
+    setPage(1);
+    setStep('loading');
+    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, isEnd));
+  };
+
   const saveReadHistory = async (novelId: string, episode: Episode) => {
     try {
       const newHistory = { ...readHistory, [novelId]: episode };
@@ -142,9 +164,11 @@ export default function App() {
     try {
       const msg = JSON.parse(event.nativeEvent.data)
       if (msg.type === 'novels') {
-        if (msg.page === 1) setNovels(msg.data.novels);
-        else setNovels(prev => [...prev, ...msg.data.novels]);
-        setPage(msg.page); setIsMoreLoading(false); setStep('list');
+        if (msg.page === 1) setNovels(msg.data.novels || msg.data.items || []);
+        else setNovels(prev => [...prev, ...(msg.data.novels || msg.data.items || [])]);
+        setPage(msg.page); 
+        setIsMoreLoading(false); 
+        setStep('list');
       } else if (msg.type === 'episodes') {
         setEpisodes(msg.data.items);
         setNovelDetail(msg.data.info);
@@ -153,7 +177,7 @@ export default function App() {
         setReaderText(msg.text); setStep('reader');
       } else if (msg.type === 'error') {
         setIsMoreLoading(false);
-        if (step === 'loading') setStep('episodes');
+        if (step === 'loading') setStep('list');
       }
     } catch (e) { console.log('파싱 에러', e) }
   }
@@ -163,7 +187,7 @@ export default function App() {
     setShowChallenge(isChallenge);
     if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes('sbxh1.com')) {
       fetchedRef.current = true;
-      webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1));
+      webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, isEndMode));
     }
     if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5) {
       webviewRef.current?.injectJavaScript(EXTRACT_OPENED_SHADOW_JS);
@@ -173,7 +197,7 @@ export default function App() {
   const loadMoreNovels = () => {
     if (isMoreLoading || step !== 'list') return;
     setIsMoreLoading(true);
-    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(page + 1));
+    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(page + 1, isEndMode));
   }
 
   const fetchEpisodes = (novel: Novel) => {
@@ -229,17 +253,13 @@ export default function App() {
           {step === 'episodes' && selectedNovel && (
             <View style={styles.container}>
               <TouchableOpacity style={styles.backBtn} onPress={() => setStep('list')}><Text style={styles.backText}>← 소설 목록</Text></TouchableOpacity>
-              
               <ScrollView style={{ flex: 1 }}>
                 <View style={styles.detailHeader}>
                   <Text style={styles.title}>{selectedNovel.title}</Text>
                   <Text style={styles.authorTag}>{selectedNovel.author} · {selectedNovel.genre}</Text>
-                  
                   {novelDetail && (
                     <View style={styles.infoBox}>
-                      {/* 줄거리 표시 */}
                       <Text style={styles.descriptionText}>{novelDetail.description}</Text>
-                      {/* 장르/태그 표시 */}
                       {novelDetail.tags ? <Text style={styles.tagsText}>{novelDetail.tags}</Text> : null}
                     </View>
                   )}
@@ -266,13 +286,35 @@ export default function App() {
 
           {step === 'list' && (
             <View style={styles.container}>
-              <Text style={styles.listTitle}>📚 NTK 소설</Text>
-              <FlatList data={novels} keyExtractor={(item, index) => item.id + index} renderItem={({ item }) => (
-                <TouchableOpacity style={styles.card} onPress={() => fetchEpisodes(item)}>
-                  <Text style={styles.novelTitle}>{item.title}</Text>
-                  <Text style={styles.novelAuthor}>{item.author} · {item.genre} · {item.episodeCount}화</Text>
-                </TouchableOpacity>
-              )} onEndReached={loadMoreNovels} onEndReachedThreshold={0.5} ListFooterComponent={isMoreLoading ? <ActivityIndicator style={{ margin: 20 }} /> : null} />
+              <View style={styles.listHeaderRow}>
+                <Text style={styles.listTitle}>📚 NTK 소설</Text>
+                <View style={styles.tabContainer}>
+                  <TouchableOpacity 
+                    style={[styles.tab, !isEndMode && styles.tabActive]} 
+                    onPress={() => switchMode(false)}>
+                    <Text style={[styles.tabText, !isEndMode && styles.tabTextActive]}>연재</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity 
+                    style={[styles.tab, isEndMode && styles.tabActive]} 
+                    onPress={() => switchMode(true)}>
+                    <Text style={[styles.tabText, isEndMode && styles.tabTextActive]}>완결</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              <FlatList 
+                data={novels} 
+                keyExtractor={(item, index) => item.id + index} 
+                renderItem={({ item }) => (
+                  <TouchableOpacity style={styles.card} onPress={() => fetchEpisodes(item)}>
+                    <Text style={styles.novelTitle}>{item.title}</Text>
+                    <Text style={styles.novelAuthor}>{item.author} · {item.genre} · {item.episodeCount}화</Text>
+                  </TouchableOpacity>
+                )} 
+                onEndReached={loadMoreNovels} 
+                onEndReachedThreshold={0.5} 
+                ListFooterComponent={isMoreLoading ? <ActivityIndicator style={{ margin: 20 }} /> : null} 
+              />
             </View>
           )}
         </View>
@@ -287,7 +329,13 @@ const styles = StyleSheet.create({
   webviewVisible: { ...StyleSheet.absoluteFillObject, zIndex: 999, backgroundColor: '#fff' },
   webviewHidden: { width: 0, height: 0, position: 'absolute', opacity: 0 },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  listHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingRight: 16 },
   listTitle: { fontSize: 22, fontWeight: 'bold', margin: 16 },
+  tabContainer: { flexDirection: 'row', backgroundColor: '#f0f0f0', borderRadius: 20, padding: 3 },
+  tab: { paddingHorizontal: 16, paddingVertical: 6, borderRadius: 17 },
+  tabActive: { backgroundColor: '#fff', elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.2, shadowRadius: 1 },
+  tabText: { fontSize: 13, color: '#888', fontWeight: 'bold' },
+  tabTextActive: { color: '#007AFF' },
   title: { fontSize: 20, fontWeight: 'bold', marginBottom: 4 },
   detailHeader: { padding: 16, backgroundColor: '#f9f9f9', borderBottomWidth: 1, borderBottomColor: '#eee' },
   authorTag: { fontSize: 14, color: '#666', marginBottom: 12 },
