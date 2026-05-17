@@ -47,6 +47,12 @@
     "owner": "coffee-plz",
     "plugins": [
       "expo-web-browser"
-    ]
+    ],
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/a9392947-72c5-4d31-831a-7eae7f55d351"
+    }
   }
 }
