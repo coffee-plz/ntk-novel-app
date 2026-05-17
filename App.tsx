@@ -3,6 +3,7 @@ import { StyleSheet, View, Text, FlatList, TouchableOpacity, ActivityIndicator, 
 import { WebView } from 'react-native-webview'
 import { useRef, useState, useEffect } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
+import Slider from '@react-native-community/slider' // 💡 슬라이더 패키지 추가
 
 interface Novel { id: string; title: string; author: string; status: string; episodeCount: number; genre: string; thumbnailUrl: string; }
 interface Episode { id: string; num: string; title: string; date: string; href: string; }
@@ -23,7 +24,7 @@ const GENRES = [
   { label: '코미디', value: '코미디' }, { label: '헌터', value: '헌터' }, { label: '인터넷방송', value: '인터넷방송' },
   { label: '이세계', value: '이세계' }, { label: '게임', value: '게임' }, { label: '얀데레', value: '얀데레' },
   { label: '회귀', value: '회귀' }, { label: '드라마', value: '드라마' }, { label: '약피폐', value: '약피폐' },
-  { label: '남녀역전', value: '남녀역전' }, { label: '퓨전', value: '퓨전' }, { border: '아포칼립스', value: '아포칼립스' },
+  { label: '남녀역전', value: '남녀역전' }, { label: '퓨전', value: '퓨전' }, { label: '아포칼립스', value: '아포칼립스' },
   { label: '떡타지', value: '떡타지' }, { label: '환생', value: '환생' }, { label: '근친', value: '근친' },
   { label: '복수', value: '복수' }, { label: '상태창', value: '상태창' }, { label: '능욕', value: '능욕' },
   { label: '19금', value: '19금' }, { label: '최면', value: '최면' },
@@ -74,7 +75,7 @@ const EXTRACT_OPENED_SHADOW_JS = `
   }, 500); 
 })(); 
 true;
-`;
+`
 
 const buildGenreParam = (genreStates: Record<string, GenreState>): string => {
   const parts: string[] = []
@@ -137,6 +138,8 @@ true;
 
 export default function App() {
   const webviewRef = useRef<WebView>(null)
+  const readerScrollRef = useRef<ScrollView>(null)
+
   const [step, setStep] = useState<'auth' | 'list' | 'loading' | 'episodes' | 'reader'>('auth')
   const [showChallenge, setShowChallenge] = useState(false)
   const [novels, setNovels] = useState<Novel[]>([])
@@ -163,8 +166,14 @@ export default function App() {
   const [readHistory, setReadHistory] = useState<Record<string, Episode>>({})
   
   const fetchedRef = useRef(false)
-  // 클라우드플레어 테스트용 웹뷰 캐시 수동 초기화 버전 트리거 상태
   const [clearCacheKey, setClearCacheKey] = useState(0)
+
+  // 뷰어 개선용 상태 변수들
+  const [showReaderUI, setShowReaderUI] = useState(true)
+  const [contentHeight, setContentHeight] = useState(0)
+  const [scrollViewHeight, setScrollViewHeight] = useState(0)
+  const [scrollProgress, setScrollProgress] = useState(0) // 💡 현재 스크롤 비율 (0 ~ 100)
+  const isSliderMoving = useRef(false) // 사용자가 슬라이더 조작 중 스크롤 이벤트 혼선 방지
 
   useEffect(() => {
     (async () => {
@@ -244,7 +253,6 @@ export default function App() {
     } catch (e) { console.log(e) }
   }
 
-  // [수정] 도메인 변경 체크 가드 추가
   const saveSettings = async () => {
     try {
       let formattedDomain = inputDomain.trim()
@@ -255,7 +263,6 @@ export default function App() {
         formattedDomain = formattedDomain.slice(0, -1)
       }
 
-      // 도메인이 이전과 다를 때만 웹뷰 및 상태 완전 리로드 트리거
       if (formattedDomain !== baseDomain) {
         setBaseDomain(formattedDomain)
         setInputDomain(formattedDomain)
@@ -271,37 +278,30 @@ export default function App() {
     } catch (e) { console.log(e) }
   }
 
-  // [신규] 클라우드플레어 우회 무한 디버깅을 위한 캐시 및 데이터 완전 초기화 기능
   const handleClearCacheAndCookie = () => {
-  Alert.alert(
-    "캐시 및 인증 정보 초기화",
-    "웹뷰에 저장된 모든 세션 쿠키와 캐시가 삭제됩니다. 클라우드플레어 보안 검사가 다시 작동하는지 테스트하시겠습니까?",
-    [
-      { text: "취소", style: "cancel" },
-      { 
-        text: "초기화 실행", 
-        style: "destructive",
-        onPress: () => {
-          // 1. 웹뷰 레퍼런스 인스턴스 메서드로 캐시 직접 파괴 명령 수행 (iOS/Android 공통 지원)
-          if (webviewRef.current) {
-            webviewRef.current.clearCache?.(true);
-          }
-
-          // 2. 앱 상태 및 분기 초기화
-          fetchedRef.current = false
-          setNovels([])
-          setStep('auth')
-          setShowSettingsModal(false)
-          
-          // 3. key 값을 변경하여 컴포넌트를 완전히 새로 언마운트/마운트 (시크릿 모드 진입)
-          setClearCacheKey(prev => prev + 1)
-          
-          Alert.alert("초기화 완료", "모든 캐시 데이터가 비워졌습니다. 처음부터 보안인증을 다시 시작합니다.")
-        } 
-      }
-    ]
-  )
-}
+    Alert.alert(
+      "캐시 및 인증 정보 초기화",
+      "웹뷰에 저장된 모든 세션 쿠키와 캐시가 삭제됩니다. 클라우드플레어 보안 검사가 다시 작동하는지 테스트하시겠습니까?",
+      [
+        { text: "취소", style: "cancel" },
+        { 
+          text: "초기화 실행", 
+          style: "destructive",
+          onPress: () => {
+            if (webviewRef.current) {
+              webviewRef.current.clearCache?.(true)
+            }
+            fetchedRef.current = false
+            setNovels([])
+            setStep('auth')
+            setShowSettingsModal(false)
+            setClearCacheKey(prev => prev + 1)
+            Alert.alert("초기화 완료", "모든 데이터가 비워졌습니다. 보안인증을 다시 시작합니다.")
+          } 
+        }
+      ]
+    )
+  }
 
   const onMessage = (event: any) => {
     try {
@@ -326,6 +326,7 @@ export default function App() {
         setStep('episodes')
       } else if (msg.type === 'reader') {
         setReaderText(msg.text)
+        setScrollProgress(0) // 새 본문 로드 시 스크롤 진행도 초기화
         setStep('reader')
       } else if (msg.type === 'error') {
         console.log('에러:', msg.message)
@@ -369,9 +370,31 @@ export default function App() {
     setSelectedEpisode(episode)
     setStep('loading')
     setReaderText('')
+    setShowReaderUI(true)
     
     const targetUrl = episode.href.startsWith('http') ? episode.href : `${baseDomain}${episode.href}`
     webviewRef.current?.injectJavaScript(`window.location.href = "${targetUrl}";`)
+  }
+
+  // 💡 스크롤 이동 시 현재 스크롤 퍼센트를 계산하는 핸들러
+  const handleScrollEvent = (event: any) => {
+    if (isSliderMoving.current) return // 슬라이더 조작 중이면 무시
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
+    const maxScrollY = contentSize.height - layoutMeasurement.height
+    if (maxScrollY > 0) {
+      const percentage = Math.floor((contentOffset.y / maxScrollY) * 100)
+      setScrollProgress(percentage)
+    }
+  }
+
+  // 💡 슬라이더 조작에 따라 원하는 위치로 스크롤을 동기화시키는 함수
+  const handleSliderValueChange = (value: number) => {
+    setScrollProgress(value)
+    const maxScrollY = contentHeight - scrollViewHeight
+    if (maxScrollY > 0 && readerScrollRef.current) {
+      const targetY = (value / 100) * maxScrollY
+      readerScrollRef.current.scrollTo({ y: targetY, animated: false })
+    }
   }
 
   const currentEpIndex = selectedEpisode ? episodes.findIndex(ep => ep.id === selectedEpisode.id) : -1
@@ -383,26 +406,25 @@ export default function App() {
     <SafeAreaView style={[styles.container, isDarkMode && styles.containerDark]}>
       <StatusBar style={isDarkMode ? "light" : "dark"} />
 
-      {/* Cloudflare 인증을 위한 웹뷰 컨테이너 (incognito 및 캐시 제거 속성 상시 주입형) */}
+      {/* Cloudflare 인증용 웹뷰 */}
       <View style={showChallenge ? styles.webviewVisible : styles.webviewHidden}>
         <WebView
-          key={clearCacheKey} // 변경될 때마다 웹뷰 완전히 언마운트 후 재생성
+          key={clearCacheKey}
           ref={webviewRef}
           source={{ uri: `${baseDomain}/novel` }}
           style={styles.webview}
           javaScriptEnabled={true}
           domStorageEnabled={true}
-          // 캐시 초기화 모드일 때는 세션 쿠키도 같이 차단되도록 유연하게 연동
-          sharedCookiesEnabled={clearCacheKey === 0} 
+          sharedCookiesEnabled={clearCacheKey === 0}
           thirdPartyCookiesEnabled={clearCacheKey === 0}
-          incognito={clearCacheKey > 0} 
-          cacheEnabled={clearCacheKey === 0} // 활성화 시 캐시 미사용
+          incognito={clearCacheKey > 0}
+          cacheEnabled={clearCacheKey === 0}
           originWhitelist={['*']}
           userAgent="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
           onNavigationStateChange={onNavigationStateChange}
           onMessage={onMessage}
           injectedJavaScriptBeforeContentLoaded={INJECTED_BEFORE_CONTENT}
-/>
+        />
       </View>
 
       {/* 장르 선택 모달 */}
@@ -449,13 +471,12 @@ export default function App() {
         </SafeAreaView>
       </Modal>
 
-      {/* 설정 모달 (도메인, 다크모드, 디버깅용 캐시 정리) */}
+      {/* 설정 모달 */}
       <Modal visible={showSettingsModal} animationType="fade" transparent={true}>
         <View style={styles.modalOverlay}>
           <View style={[styles.settingsBox, isDarkMode && styles.settingsBoxDark]}>
             <Text style={[styles.settingsTitle, isDarkMode && styles.textDark]}>설정</Text>
             
-            {/* 다크모드 항목 */}
             <View style={styles.settingItem}>
               <Text style={[styles.settingLabel, isDarkMode && styles.textDark]}>다크 모드</Text>
               <TouchableOpacity style={[styles.toggleBtn, isDarkMode && styles.toggleBtnActive]} onPress={toggleDarkMode}>
@@ -463,7 +484,6 @@ export default function App() {
               </TouchableOpacity>
             </View>
 
-            {/* 도메인 변경 항목 */}
             <View style={styles.settingItemVertical}>
               <Text style={[styles.settingLabel, isDarkMode && styles.textDark]}>접속 도메인 변경</Text>
               <TextInput
@@ -477,7 +497,6 @@ export default function App() {
               />
             </View>
 
-            {/* [신규] 클라우드플레어 우회 상시 확인용 데이터 파괴 단추 */}
             <View style={[styles.settingItemVertical, { borderTopWidth: 1, borderTopColor: isDarkMode ? '#2c2c2c' : '#eee', paddingTop: 16 }]}>
               <Text style={[styles.settingLabel, isDarkMode && styles.textDark]}>클라우드플레어 디버깅</Text>
               <TouchableOpacity style={styles.clearCacheBtnAction} onPress={handleClearCacheAndCookie}>
@@ -513,31 +532,81 @@ export default function App() {
             </View>
           )}
 
-          {/* 뷰어 화면 */}
+          {/* 뷰어 화면 (개선본) */}
           {step === 'reader' && selectedEpisode && (
-            <View style={{ flex: 1 }}>
-              <TouchableOpacity style={styles.backBtn} onPress={() => setStep('episodes')}>
-                <Text style={styles.backText}>← 목록</Text>
-              </TouchableOpacity>
-              <ScrollView style={styles.readerScroll} contentContainerStyle={styles.readerContent}>
-                <Text style={[styles.readerText, isDarkMode && styles.readerTextDark]}>{readerText}</Text>
-                <View style={[styles.bottomNav, isDarkMode && styles.borderDark]}> 
-                  <TouchableOpacity
-                    style={[styles.navButton, !hasPrev && styles.disabledBtn, !hasPrev && isDarkMode && styles.disabledBtnDark]}
-                    disabled={!hasPrev}
-                    onPress={() => openReader(episodes[currentEpIndex + 1])}
-                  >
-                    <Text style={[styles.navButtonText, !hasPrev && styles.disabledBtnText]}>이전화</Text>
+            <View style={{ flex: 1, position: 'relative' }}>
+              {/* 상단바 */}
+              {showReaderUI && (
+                <View style={[styles.readerHeaderBar, isDarkMode && styles.readerHeaderBarDark]}>
+                  <TouchableOpacity style={styles.backBtn} onPress={() => setStep('episodes')}>
+                    <Text style={styles.backText}>← 목록</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.navButton, !hasNext && styles.disabledBtn, !hasNext && isDarkMode && styles.disabledBtnDark]}
-                    disabled={!hasNext}
-                    onPress={() => openReader(episodes[currentEpIndex - 1])}
-                  >
-                    <Text style={[styles.navButtonText, !hasNext && styles.disabledBtnText]}>다음화</Text>
-                  </TouchableOpacity>
+                  <Text numberOfLines={1} style={[styles.readerHeaderTitle, isDarkMode && styles.textDark]}>
+                    {selectedEpisode.num} {selectedEpisode.title}
+                  </Text>
                 </View>
+              )}
+
+              {/* 본문 스크롤 영역 */}
+              <ScrollView 
+                ref={readerScrollRef}
+                style={styles.readerScroll} 
+                contentContainerStyle={[
+                  styles.readerContent, 
+                  { paddingTop: showReaderUI ? 70 : 20, paddingBottom: showReaderUI ? 150 : 40 }
+                ]}
+                onScroll={handleScrollEvent}
+                scrollEventThrottle={16} // 스크롤 감지 주기 정밀화
+                onContentSizeChange={(w, h) => setContentHeight(h)}
+                onLayout={(e) => setScrollViewHeight(e.nativeEvent.layout.height)}
+              >
+                <TouchableOpacity activeOpacity={1} onPress={() => setShowReaderUI(!showReaderUI)}>
+                  <Text style={[styles.readerText, isDarkMode && styles.readerTextDark]}>{readerText}</Text>
+                </TouchableOpacity>
               </ScrollView>
+
+              {/* 하단 제어 바 패널 (슬라이더 + 이동버튼 통합 레이아웃) */}
+              {showReaderUI && (
+                <View style={[styles.bottomControlPanel, isDarkMode && styles.bottomControlPanelDark]}>
+                  {/* 💡 자유 스크롤 제어 슬라이더 및 진행률 수치 표기 */}
+                  <View style={styles.sliderWrapper}>
+                    <Text style={[styles.progressIndicatorText, isDarkMode && styles.textDark]}>
+                      진행도: {scrollProgress}%
+                    </Text>
+                    <Slider
+                      style={styles.readerSlider}
+                      minimumValue={0}
+                      maximumValue={100}
+                      step={1}
+                      value={scrollProgress}
+                      minimumTrackTintColor="#007AFF"
+                      maximumTrackTintColor={isDarkMode ? "#444" : "#e0e0e0"}
+                      thumbTintColor="#007AFF"
+                      onSlidingStart={() => { isSliderMoving.current = true }}
+                      onValueChange={handleSliderValueChange}
+                      onSlidingComplete={() => { isSliderMoving.current = false }}
+                    />
+                  </View>
+
+                  {/* 하단 내비게이션 버튼 (이전화 / 다음화) */}
+                  <View style={styles.bottomNavRow}> 
+                    <TouchableOpacity
+                      style={[styles.navButton, !hasPrev && styles.disabledBtn, !hasPrev && isDarkMode && styles.disabledBtnDark]}
+                      disabled={!hasPrev}
+                      onPress={() => openReader(episodes[currentEpIndex + 1])}
+                    >
+                      <Text style={[styles.navButtonText, !hasPrev && styles.disabledBtnText]}>이전화</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.navButton, !hasNext && styles.disabledBtn, !hasNext && isDarkMode && styles.disabledBtnDark]}
+                      disabled={!hasNext}
+                      onPress={() => openReader(episodes[currentEpIndex - 1])}
+                    >
+                      <Text style={[styles.navButtonText, !hasNext && styles.disabledBtnText]}>다음화</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              )}
             </View>
           )}
 
@@ -773,7 +842,7 @@ const styles = StyleSheet.create({
   tabActiveDark: { backgroundColor: '#333' },
   searchInputDark: { backgroundColor: '#222', color: '#fff' },
 
-  // 설정 창 전용 레이아웃 스타일
+  // 설정 창 스타일
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', padding: 20 },
   settingsBox: { width: '100%', maxWidth: 340, backgroundColor: '#fff', borderRadius: 12, padding: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 5 },
   settingsBoxDark: { backgroundColor: '#1e1e1e' },
@@ -792,7 +861,74 @@ const styles = StyleSheet.create({
   settingsSaveBtn: { flex: 1, paddingVertical: 12, backgroundColor: '#007AFF', borderRadius: 8, alignItems: 'center' },
   settingsSaveText: { fontSize: 14, fontWeight: '600', color: '#fff' },
 
-  // [신규] 디버깅 캐시 삭제 버튼 전용 스타일
+  // 디버깅 캐시 삭제 버튼 스타일
   clearCacheBtnAction: { width: '100%', paddingVertical: 12, backgroundColor: '#FF9500', borderRadius: 8, alignItems: 'center' },
-  clearCacheBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 14 }
+  clearCacheBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 14 },
+
+  // 뷰어 고도화 탑바 스타일
+  readerHeaderBar: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 60,
+    backgroundColor: '#ffffff',
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: '#eee',
+    zIndex: 10,
+    paddingHorizontal: 4,
+  },
+  readerHeaderBarDark: {
+    backgroundColor: '#1a1a1a',
+    borderBottomColor: '#2c2c2c',
+  },
+  readerHeaderTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    flex: 1,
+    marginRight: 16,
+    textAlign: 'right',
+    color: '#333',
+  },
+
+  // 💡 하단 통합 컨트롤 패널 스타일 (슬라이더 영역 + 이동 버튼 통합)
+  bottomControlPanel: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: '#ffffff',
+    borderTopWidth: 1,
+    borderTopColor: '#eee',
+    zIndex: 10,
+    paddingBottom: 16,
+  },
+  bottomControlPanelDark: {
+    backgroundColor: '#1a1a1a',
+    borderTopColor: '#2c2c2c',
+  },
+  sliderWrapper: {
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    alignItems: 'center',
+  },
+  progressIndicatorText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#666',
+    marginBottom: 4,
+  },
+  readerSlider: {
+    width: '100%',
+    height: 40,
+  },
+  bottomNavRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 30,
+    marginTop: 4,
+  }
 })
