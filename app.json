@@ -44,6 +44,9 @@
         "projectId": "a9392947-72c5-4d31-831a-7eae7f55d351"
       }
     },
-    "owner": "coffee-plz"
+    "owner": "coffee-plz",
+    "plugins": [
+      "expo-web-browser"
+    ]
   }
 }

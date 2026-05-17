@@ -4,6 +4,8 @@ import { WebView } from 'react-native-webview'
 import { useRef, useState, useEffect } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import Slider from '@react-native-community/slider'
+import * as WebBrowser from 'expo-web-browser';
+import { Platform } from 'react-native';
 
 interface Novel { id: string; title: string; author: string; status: string; episodeCount: number; genre: string; thumbnailUrl: string; }
 interface Episode { id: string; num: string; title: string; date: string; href: string; }
@@ -182,6 +184,29 @@ true;
 `
 
 export default function App() {
+  // 💡 [삽입] Cloudflare 우회 및 UA 제어용 상태 변수들
+  const [targetUrl, setTargetUrl] = useState<string>('https://소설사이트주소.com'); // 기존에 쓰던 URL 상태가 있다면 그것으로 대체 가능
+  const [webViewCustomUA, setWebViewCustomUA] = useState<string | undefined>(undefined);
+
+  // 💡 [삽입] 앱 켜질 때 기본 iOS UA 세팅
+  useEffect(() => {
+    if (Platform.OS === 'ios') {
+      setWebViewCustomUA("Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Mobile/15E148 Safari/604.1");
+    }
+  }, []);
+
+  // 💡 [삽입] 시스템 인앱 브라우저를 띄워 쿠키를 가로채는 핵심 함수
+  const handleCloudflareBypass = async () => {
+    try {
+      await WebBrowser.openBrowserAsync('https://소설사이트주소.com', {
+        dismissButtonStyle: 'close',
+      });
+      // 사파리 창을 닫고 돌아오면 웹뷰 주소 뒤에 타임스탬프를 붙여 강제 새로고침 (쿠키 동기화 유도)
+      setTargetUrl(`https://소설사이트주소.com?auth_refresh=${Date.now()}`);
+    } catch (error) {
+      console.error("인앱 브라우저 오픈 실패:", error);
+    }
+  };
   const webviewRef = useRef<WebView>(null)
   const readerScrollRef = useRef<ScrollView>(null)
 
@@ -554,24 +579,35 @@ export default function App() {
       <StatusBar style={isDarkMode ? "light" : "dark"} />
 
       <View style={showChallenge ? styles.webviewVisible : styles.webviewHidden}>
-        <WebView
-          key={clearCacheKey}
-          ref={webviewRef}
-          source={{ uri: `${baseDomain}/novel` }}
-          style={styles.webview}
-          javaScriptEnabled={true}
-          domStorageEnabled={true}
-          sharedCookiesEnabled={clearCacheKey === 0}
-          thirdPartyCookiesEnabled={clearCacheKey === 0}
-          incognito={clearCacheKey > 0}
-          cacheEnabled={clearCacheKey === 0}
-          originWhitelist={['*']}
-          userAgent="Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
-          onNavigationStateChange={onNavigationStateChange}
-          onMessage={onMessage}
-          injectedJavaScriptBeforeContentLoaded={INJECTED_BEFORE_CONTENT}
-        />
-      </View>
+  <WebView
+    // 1. 고유 키 및 레퍼런스, 스타일 유지
+    key={clearCacheKey}
+    ref={webviewRef}
+    style={styles.webview}
+
+    // 2. 우회 갱신이 가능한 상태(State) 주소 연결
+    source={{ uri: targetUrl }} 
+
+    // 3. useEffect에서 세팅된 100% 순수 iOS 사파리 위장 UA 주입 (타입 에러 해결!)
+    userAgent={webViewCustomUA}
+
+    // ❌ 에러가 나던 onLoadStart 부분은 과감히 삭제하여 빌드 오류를 해결합니다.
+
+    // 4. 기존 소설 앱의 캐시 및 시크릿 모드 조건부 로직
+    javaScriptEnabled={true}
+    domStorageEnabled={true}
+    sharedCookiesEnabled={clearCacheKey === 0}
+    thirdPartyCookiesEnabled={clearCacheKey === 0}
+    incognito={clearCacheKey > 0}
+    cacheEnabled={clearCacheKey === 0}
+    originWhitelist={['*']}
+    
+    // 5. 네이티브 브릿지 및 이벤트 리스너 유지
+    onNavigationStateChange={onNavigationStateChange}
+    onMessage={onMessage}
+    injectedJavaScriptBeforeContentLoaded={INJECTED_BEFORE_CONTENT}
+  />
+</View>
 
       <Modal visible={showGenreModal} animationType="slide" presentationStyle="pageSheet">
         <SafeAreaView style={[styles.container, isDarkMode && styles.containerDark]}>
