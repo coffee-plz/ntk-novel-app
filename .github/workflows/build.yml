@@ -1,7 +1,7 @@
 name: iOS Unsigned IPA Build
 
 on:
-  workflow_dispatch: # 💡 수동 실행 모드 전환
+  workflow_dispatch: # 수동 실행 모드
 
 jobs:
   build:
@@ -16,7 +16,7 @@ jobs:
       - name: Node.js 세팅
         uses: actions/setup-node@v4
         with:
-          node-version: 18
+          node-version: 20 # 💡 최신 문법 지원을 위해 20 버전으로 변경
           cache: 'npm'
 
       - name: 의존성 라이브러리 설치
