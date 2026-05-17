@@ -1,5 +1,5 @@
 import { StatusBar } from 'expo-status-bar'
-import { StyleSheet, View, Text, FlatList, TouchableOpacity, ActivityIndicator, ScrollView, SafeAreaView, Modal } from 'react-native'
+import { StyleSheet, View, Text, FlatList, TouchableOpacity, ActivityIndicator, ScrollView, SafeAreaView, Modal, TextInput } from 'react-native'
 import { WebView } from 'react-native-webview'
 import { useRef, useState, useEffect } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
@@ -42,7 +42,6 @@ const INJECTED_BEFORE_CONTENT = `
 true;
 `
 
-// [복구됨] 화면에 렌더링된 Shadow DOM 본문을 추출하는 스크립트
 const EXTRACT_OPENED_SHADOW_JS = `
 (function() { 
   var checkCount = 0; 
@@ -88,9 +87,11 @@ const buildGenreParam = (genreStates: Record<string, GenreState>): string => {
   return parts.length > 0 ? `&g=${encodeURIComponent(parts.join(','))}` : ''
 }
 
-const makeFetchNovelsJS = (page: number, status: string, genreStates: Record<string, GenreState>) => {
+const makeFetchNovelsJS = (page: number, status: string, genreStates: Record<string, GenreState>, search: string = '') => {
   const genreParam = buildGenreParam(genreStates)
-  const url = `/api/novel-list?status=${status}${genreParam}&page=${page}&pageSize=20&withTotal=1`
+  const searchParam = search ? `&q=${encodeURIComponent(search)}` : ''
+  // pageSize를 20으로 고정하여 체크 로직과 통일
+  const url = `/api/novel-list?status=${status}${genreParam}${searchParam}&page=${page}&pageSize=20&withTotal=1`
   return `
   (function() {
     fetch('${url}', { headers: { 'Accept': 'application/json' } })
@@ -143,8 +144,13 @@ export default function App() {
   const [showChallenge, setShowChallenge] = useState(false)
   const [novels, setNovels] = useState<Novel[]>([])
   const [page, setPage] = useState(1)
+  const [hasMore, setHasMore] = useState(true) // 더 가져올 데이터가 있는지 여부
   const [novelStatus, setNovelStatus] = useState('ongoing-or-hiatus')
   const [genreStates, setGenreStates] = useState<Record<string, GenreState>>({})
+  
+  const [searchQuery, setSearchQuery] = useState('')
+  const [appliedSearchQuery, setAppliedSearchQuery] = useState('')
+
   const [showGenreModal, setShowGenreModal] = useState(false)
   const [isMoreLoading, setIsMoreLoading] = useState(false)
   const [selectedNovel, setSelectedNovel] = useState<Novel | null>(null)
@@ -164,17 +170,29 @@ export default function App() {
     })()
   }, [])
 
-  const reloadNovels = (status: string, states: Record<string, GenreState>) => {
+  const reloadNovels = (status: string, states: Record<string, GenreState>, search: string) => {
     setNovels([])
     setPage(1)
+    setHasMore(true) // 새로운 검색/필터 시 리셋
     setStep('loading')
-    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, status, states))
+    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, status, states, search))
   }
 
   const switchStatus = (status: string) => {
     if (status === novelStatus) return
     setNovelStatus(status)
-    reloadNovels(status, genreStates)
+    reloadNovels(status, genreStates, appliedSearchQuery)
+  }
+
+  const handleSearch = () => {
+    setAppliedSearchQuery(searchQuery)
+    reloadNovels(novelStatus, genreStates, searchQuery)
+  }
+
+  const clearSearch = () => {
+    setSearchQuery('')
+    setAppliedSearchQuery('')
+    reloadNovels(novelStatus, genreStates, '')
   }
 
   const toggleGenre = (value: string) => {
@@ -189,7 +207,7 @@ export default function App() {
 
   const applyGenres = () => {
     setShowGenreModal(false)
-    reloadNovels(novelStatus, genreStates)
+    reloadNovels(novelStatus, genreStates, appliedSearchQuery)
   }
 
   const clearGenres = () => {
@@ -208,8 +226,18 @@ export default function App() {
     try {
       const msg = JSON.parse(event.nativeEvent.data)
       if (msg.type === 'novels') {
-        if (msg.page === 1) setNovels(msg.data.novels || [])
-        else setNovels(prev => [...prev, ...(msg.data.novels || [])])
+        const newNovels = msg.data.novels || []
+        
+        // 데이터가 20개(pageSize)보다 적으면 다음 페이지가 없는 것으로 간주
+        if (newNovels.length < 20) {
+          setHasMore(false)
+        } else {
+          setHasMore(true)
+        }
+
+        if (msg.page === 1) setNovels(newNovels)
+        else setNovels(prev => [...prev, ...newNovels])
+        
         setPage(msg.page)
         setIsMoreLoading(false)
         setStep('list')
@@ -223,6 +251,7 @@ export default function App() {
       } else if (msg.type === 'error') {
         console.log('에러:', msg.message)
         setIsMoreLoading(false)
+        setHasMore(false) // 에러 발생 시 추가 로딩 중단
         if (step === 'loading') setStep('list')
       }
     } catch (e) { console.log('파싱 에러', e) }
@@ -232,22 +261,21 @@ export default function App() {
     const isChallenge = navState.title?.includes('Just a moment') || navState.url.includes('challenges.cloudflare.com') || (navState.loading && navState.title === '');
     setShowChallenge(isChallenge)
     
-    // API 데이터 로딩 감지
     if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes('sbxh1.com')) {
       fetchedRef.current = true
-      webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates))
+      webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates, appliedSearchQuery))
     }
 
-    // [복구됨] 독서 페이지 진입 시 화면 본문 추출 스크립트 실행
     if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5) {
       webviewRef.current?.injectJavaScript(EXTRACT_OPENED_SHADOW_JS);
     }
   }
 
   const loadMoreNovels = () => {
-    if (isMoreLoading || step !== 'list') return
+    // 이미 로딩 중이거나, 더 이상 데이터가 없으면 중단
+    if (isMoreLoading || !hasMore || step !== 'list') return
     setIsMoreLoading(true)
-    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(page + 1, novelStatus, genreStates))
+    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(page + 1, novelStatus, genreStates, appliedSearchQuery))
   }
 
   const fetchEpisodes = (novel: Novel) => {
@@ -263,7 +291,6 @@ export default function App() {
     setStep('loading')
     setReaderText('')
     
-    // [복구됨] fetch 대신 웹뷰 자체를 에피소드 주소로 이동
     const targetUrl = episode.href.startsWith('http') ? episode.href : `${BASE}${episode.href}`
     webviewRef.current?.injectJavaScript(`window.location.href = "${targetUrl}";`)
   }
@@ -294,7 +321,6 @@ export default function App() {
         />
       </View>
 
-      {/* 장르 선택 모달 */}
       <Modal visible={showGenreModal} animationType="slide" presentationStyle="pageSheet">
         <SafeAreaView style={styles.container}>
           <View style={styles.modalHeader}>
@@ -353,31 +379,31 @@ export default function App() {
           )}
 
           {step === 'reader' && selectedEpisode && (
-            <View style={styles.container}>
-              <TouchableOpacity style={styles.backBtn} onPress={() => setStep('episodes')}>
-                <Text style={styles.backText}>← 목록</Text>
-              </TouchableOpacity>
-              <ScrollView style={styles.readerScroll} contentContainerStyle={styles.readerContent}>
-                <Text style={styles.readerText}>{readerText}</Text>
-                <View style={styles.bottomNav}>
-                  <TouchableOpacity
-                    style={[styles.navButton, !hasPrev && styles.disabledBtn]}
-                    disabled={!hasPrev}
-                    onPress={() => openReader(episodes[currentEpIndex + 1])}
-                  >
-                    <Text style={[styles.navButtonText, !hasPrev && styles.disabledBtnText]}>이전화</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.navButton, !hasNext && styles.disabledBtn]}
-                    disabled={!hasNext}
-                    onPress={() => openReader(episodes[currentEpIndex - 1])}
-                  >
-                    <Text style={[styles.navButtonText, !hasNext && styles.disabledBtnText]}>다음화</Text>
-                  </TouchableOpacity>
-                </View>
-              </ScrollView>
-            </View>
-          )}
+  <View style={styles.container}>
+    <TouchableOpacity style={styles.backBtn} onPress={() => setStep('episodes')}>
+      <Text style={styles.backText}>← 목록</Text>
+    </TouchableOpacity>
+    <ScrollView style={styles.readerScroll} contentContainerStyle={styles.readerContent}>
+      <Text style={styles.readerText}>{readerText}</Text>
+                <View style={styles.bottomNav}> 
+        <TouchableOpacity
+          style={[styles.navButton, !hasPrev && styles.disabledBtn]}
+          disabled={!hasPrev}
+          onPress={() => openReader(episodes[currentEpIndex + 1])}
+        >
+          <Text style={[styles.navButtonText, !hasPrev && styles.disabledBtnText]}>이전화</Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.navButton, !hasNext && styles.disabledBtn]}
+          disabled={!hasNext}
+          onPress={() => openReader(episodes[currentEpIndex - 1])}
+        >
+          <Text style={[styles.navButtonText, !hasNext && styles.disabledBtnText]}>다음화</Text>
+        </TouchableOpacity>
+      </View>
+    </ScrollView>
+  </View>
+)}
 
           {step === 'episodes' && selectedNovel && (
             <View style={styles.container}>
@@ -437,6 +463,28 @@ export default function App() {
                 </View>
               </View>
 
+              <View style={styles.searchContainer}>
+                <TextInput
+                  style={styles.searchInput}
+                  placeholder="소설 제목 검색..."
+                  value={searchQuery}
+                  onChangeText={setSearchQuery}
+                  onSubmitEditing={handleSearch}
+                  returnKeyType="search"
+                  autoCorrect={false}
+                  autoCapitalize="none"
+                />
+                {appliedSearchQuery ? (
+                  <TouchableOpacity onPress={clearSearch} style={styles.clearSearchBtn}>
+                    <Text style={styles.clearSearchText}>✕</Text>
+                  </TouchableOpacity>
+                ) : (
+                  <TouchableOpacity onPress={handleSearch} style={styles.searchBtn}>
+                    <Text style={styles.searchBtnText}>검색</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+
               <TouchableOpacity
                 style={[styles.genreFilterBtn, activeGenreCount > 0 && styles.genreFilterBtnActive]}
                 onPress={() => setShowGenreModal(true)}
@@ -459,7 +507,7 @@ export default function App() {
                           const newStates = { ...genreStates }
                           delete newStates[value]
                           setGenreStates(newStates)
-                          reloadNovels(novelStatus, newStates)
+                          reloadNovels(novelStatus, newStates, appliedSearchQuery)
                         }}
                       >
                         <Text style={styles.selectedGenreTagText}>
@@ -480,9 +528,15 @@ export default function App() {
                     <Text style={styles.novelAuthor}>{item.author} · {item.genre} · {item.episodeCount}화</Text>
                   </TouchableOpacity>
                 )}
+                // 결과가 없을 때 안내 메시지 표시
+                ListEmptyComponent={!isMoreLoading ? (
+                  <View style={styles.center}>
+                    <Text style={{ marginTop: 40, color: '#999' }}>검색 결과가 없습니다.</Text>
+                  </View>
+                ) : null}
                 onEndReached={loadMoreNovels}
-                onEndReachedThreshold={0.5}
-                ListFooterComponent={isMoreLoading ? <ActivityIndicator style={{ margin: 20 }} /> : null}
+                onEndReachedThreshold={0.1} // 스크롤 하단 도달 시 민감도 하향 (부하 방지)
+                ListFooterComponent={isMoreLoading && hasMore ? <ActivityIndicator style={{ margin: 20 }} /> : null}
               />
             </View>
           )}
@@ -505,6 +559,12 @@ const styles = StyleSheet.create({
   tabActive: { backgroundColor: '#fff', elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.2, shadowRadius: 1 },
   tabText: { fontSize: 13, color: '#888', fontWeight: 'bold' },
   tabTextActive: { color: '#007AFF' },
+  searchContainer: { flexDirection: 'row', paddingHorizontal: 16, marginBottom: 12, alignItems: 'center' },
+  searchInput: { flex: 1, backgroundColor: '#f0f0f0', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15 },
+  searchBtn: { marginLeft: 8, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: '#007AFF', borderRadius: 8 },
+  searchBtnText: { color: '#fff', fontWeight: '600', fontSize: 14 },
+  clearSearchBtn: { marginLeft: 8, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: '#FF3B30', borderRadius: 8 },
+  clearSearchText: { color: '#fff', fontWeight: 'bold', fontSize: 14 },
   genreFilterBtn: { marginHorizontal: 16, marginBottom: 8, paddingVertical: 8, paddingHorizontal: 14, backgroundColor: '#f0f0f0', borderRadius: 20, alignSelf: 'flex-start' },
   genreFilterBtnActive: { backgroundColor: '#007AFF' },
   genreFilterText: { fontSize: 13, color: '#333', fontWeight: '600' },
