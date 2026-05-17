@@ -3,32 +3,55 @@ import { StyleSheet, View, Text, FlatList, TouchableOpacity, ActivityIndicator, 
 import { WebView } from 'react-native-webview'
 import { useRef, useState, useEffect } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import Slider from '@react-native-community/slider' // 💡 슬라이더 패키지 추가
+import Slider from '@react-native-community/slider'
 
 interface Novel { id: string; title: string; author: string; status: string; episodeCount: number; genre: string; thumbnailUrl: string; }
 interface Episode { id: string; num: string; title: string; date: string; href: string; }
 interface NovelDetail { description: string; tags: string; thumbnail: string; }
-type GenreState = 'none' | 'include' | 'exclude'
+type FilterState = 'none' | 'include' | 'exclude'
 
-const GENRES = [
-  { label: '판타지', value: 'fantasy' }, { label: '로맨스', value: 'romance' }, { label: '현대', value: 'modern' },
-  { label: '무협', value: 'wuxia' }, { label: '라이트노벨', value: 'light_novel' }, { label: 'BL', value: 'bl' },
-  { label: '성인', value: 'adult' }, { label: '역사', value: 'history' }, { label: 'SF', value: 'SF' },
-  { label: 'NTL', value: 'NTL' }, { label: 'NTR', value: 'NTR' }, { label: '하렘', value: '하렘' },
-  { label: '현대판타지', value: '현대판타지' }, { label: 'TS', value: 'TS' }, { label: '집착', value: '집착' },
-  { label: '고수위', value: '고수위' }, { label: '일상', value: '일상' }, { label: '먼치킨', value: '먼치킨' },
-  { label: '순애', value: '순애' }, { label: '아카데미', value: '아카데미' }, { label: '착각', value: '착각' },
-  { label: '빙의', value: '빙의' }, { label: '중세', value: '중세' }, { label: '성장', value: '성장' },
-  { label: '피폐', value: '피폐' }, { label: '전생', value: '전생' }, { label: '후회', value: '후회' },
-  { label: '남성향', value: '남성향' }, { label: '조교', value: '조교' }, { label: '백합', value: '백합' },
-  { label: '코미디', value: '코미디' }, { label: '헌터', value: '헌터' }, { label: '인터넷방송', value: '인터넷방송' },
-  { label: '이세계', value: '이세계' }, { label: '게임', value: '게임' }, { label: '얀데레', value: '얀데레' },
-  { label: '회귀', value: '회귀' }, { label: '드라마', value: '드라마' }, { label: '약피폐', value: '약피폐' },
-  { label: '남녀역전', value: '남녀역전' }, { label: '퓨전', value: '퓨전' }, { label: '아포칼립스', value: '아포칼립스' },
-  { label: '떡타지', value: '떡타지' }, { label: '환생', value: '환생' }, { label: '근친', value: '근친' },
-  { label: '복수', value: '복수' }, { label: '상태창', value: '상태창' }, { label: '능욕', value: '능욕' },
-  { label: '19금', value: '19금' }, { label: '최면', value: '최면' },
-]
+// 💡 새롭게 개편된 3가지 층 (장르, 플랫폼, 태그) 데이터 구조 정의
+const FILTER_DATA = {
+  genres: [
+    { label: '판타지', value: 'fantasy' }, { label: '무협', value: 'wuxia' }, { label: '현대', value: 'modern' },
+    { label: '성인(19)', value: 'adult19' }, { label: 'BL', value: 'bl' }, { label: '로맨스판타지', value: 'romance_fantasy' },
+    { label: '로맨스', value: 'romance' }, { label: '라이트노벨', value: 'light_novel' }, { label: '기타 장르', value: 'etc' }
+  ],
+  platforms: [
+    { label: '사용자', value: 'user' }, { label: '노벨피아', value: 'novelpia' }, { label: '북토끼', value: 'booktoki' },
+    { label: '카카오페이지', value: 'kakaopage' }, { label: '문피아', value: 'munpia' }, { label: '조아라', value: 'joara' },
+    { label: '시리즈', value: 'series' }, { label: '리디북스', value: 'ridi' }, { label: '기타 플랫폼', value: 'etc' }
+  ],
+  tags: [
+    { label: '하렘', value: '하렘' }, { label: '현대판타지', value: '현대판타지' }, { label: 'TS', value: 'TS' },
+    { label: '집착', value: '집착' }, { label: '일상', value: '일상' }, { label: '먼치킨', value: '먼치킨' },
+    { label: '순애', value: '순애' }, { label: '아카데미', value: '아카데미' }, { label: '착각', value: '착각' },
+    { label: '빙의', value: '빙의' }, { label: '중세', value: '중세' }, { label: '성장', value: '성장' },
+    { label: '피폐', value: '피폐' }, { label: '전생', value: '전생' }, { label: '후회', value: '후회' },
+    { label: '남성향', value: '남성향' }, { label: '조교', value: '조교' }, { label: '백합', value: '백합' },
+    { label: '코미디', value: '코미디' }, { label: '헌터', value: '헌터' }, { label: '인터넷방송', value: '인터넷방송' },
+    { label: '이세계', value: '이세계' }, { label: '게임', value: '게임' }, { label: '얀데레', value: '얀데레' },
+    { label: '회귀', value: '회귀' }, { label: '드라마', value: '드라마' }, { label: '약피폐', value: '약피폐' },
+    { label: 'SF', value: 'SF' }, { label: '남녀역전', value: '남녀역전' }, { label: 'NTL', value: 'NTL' },
+    { label: '퓨전', value: '퓨전' }, { label: '아포칼립스', value: '아포칼립스' }, { label: '떡타지', value: '떡타지' },
+    { label: '환생', value: '환생' }, { label: '근친', value: '근친' }, { label: '복수', value: '복수' },
+    { label: '상태창', value: '상태창' }, { label: '능욕', value: '능욕' }, { label: 'NTR', value: 'NTR' },
+    { label: '최면', value: '최면' }, { label: '모험', value: '모험' }, { label: '힐링', value: '힐링' },
+    { label: '써줘용', value: '써줘용' }, { label: '구원', value: '구원' }, { label: '대체역사', value: '대체역사' },
+    { label: '인외', value: '인외' }, { label: '기타', value: '기타' }, { label: '스포츠', value: '스포츠' },
+    { label: '러브코미디', value: '러브코미디' }, { label: 'SM', value: 'SM' }, { label: '생존', value: '생존' },
+    { label: '노맨스', value: '노맨스' }, { label: '다크판타지', value: '다크판타지' }, { label: '히어로', value: '히어로' },
+    { label: '여주인공', value: '여주인공' }, { label: '마법소녀', value: '마법소녀' }, { label: '갤러리', value: '갤러리' },
+    { label: '천재', value: '천재' }, { label: '전쟁', value: '전쟁' }, { label: '역키잡', value: '역키잡' },
+    { label: '용사', value: '용사' }, { label: '캣파이트', value: '캣파이트' }, { label: '세뇌', value: '세뇌' },
+    { label: '시스템', value: '시스템' }, { label: '타락', value: '타락' }, { label: '암타', value: '암타' },
+    { label: '나데나데', value: '나데나데' }, { label: '성장형먼치킨', value: '성장형먼치킨' }, { label: '암컷타락', value: '암컷타락' },
+    { label: '빌런', value: '빌런' }, { label: '영지', value: '영지' }, { label: '던전', value: '던전' },
+    { label: '좀비', value: '좀비' }, { label: '노예', value: '노예' }, { label: '상식개변', value: '상식개변' },
+    { label: '유부녀', value: '유부녀' }, { label: '커뮤니티', value: '커뮤니티' }, { label: '마법', value: '마법' },
+    { label: '버튜버', value: '버튜버' }, { label: '이종족', value: '이종족' }
+  ]
+}
 
 const INJECTED_BEFORE_CONTENT = `
 (function() {
@@ -77,19 +100,43 @@ const EXTRACT_OPENED_SHADOW_JS = `
 true;
 `
 
-const buildGenreParam = (genreStates: Record<string, GenreState>): string => {
-  const parts: string[] = []
-  Object.entries(genreStates).forEach(([value, state]) => {
-    if (state === 'include') parts.push(value)
-    else if (state === 'exclude') parts.push(`-${value}`)
-  })
-  return parts.length > 0 ? `&g=${encodeURIComponent(parts.join(','))}` : ''
+// 💡 3개 계층(g, p, t)의 파라미터를 각각 조립하는 로직 구현
+const buildFilterParams = (
+  genreStates: Record<string, FilterState>,
+  platformStates: Record<string, FilterState>,
+  tagStates: Record<string, FilterState>
+): string => {
+  const formatLayer = (states: Record<string, FilterState>) => {
+    const parts: string[] = []
+    Object.entries(states).forEach(([value, state]) => {
+      if (state === 'include') parts.push(value)
+      else if (state === 'exclude') parts.push(`-${value}`)
+    })
+    return parts.length > 0 ? encodeURIComponent(parts.join(',')) : ''
+  }
+
+  const gParam = formatLayer(genreStates)
+  const pParam = formatLayer(platformStates)
+  const tParam = formatLayer(tagStates)
+
+  let queryStr = ''
+  if (gParam) queryStr += `&g=${gParam}`
+  if (pParam) queryStr += `&p=${pParam}`
+  if (tParam) queryStr += `&t=${tParam}`
+  return queryStr
 }
 
-const makeFetchNovelsJS = (page: number, status: string, genreStates: Record<string, GenreState>, search: string = '') => {
-  const genreParam = buildGenreParam(genreStates)
+const makeFetchNovelsJS = (
+  page: number, 
+  status: string, 
+  genreStates: Record<string, FilterState>, 
+  platformStates: Record<string, FilterState>, 
+  tagStates: Record<string, FilterState>, 
+  search: string = ''
+) => {
+  const filterParams = buildFilterParams(genreStates, platformStates, tagStates)
   const searchParam = search ? `&q=${encodeURIComponent(search)}` : ''
-  const url = `/api/novel-list?status=${status}${genreParam}${searchParam}&page=${page}&pageSize=20&withTotal=1`
+  const url = `/api/novel-list?status=${status}${filterParams}${searchParam}&page=${page}&pageSize=20&withTotal=1`
   return `
   (function() {
     fetch('${url}', { headers: { 'Accept': 'application/json' } })
@@ -145,9 +192,16 @@ export default function App() {
   const [novels, setNovels] = useState<Novel[]>([])
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(true)
-  const [novelStatus, setNovelStatus] = useState('ongoing-or-hiatus')
-  const [genreStates, setGenreStates] = useState<Record<string, GenreState>>({})
+  const [novelStatus, setNovelStatus] = useState('favorites') 
   
+  // 💡 3대 대분류 필터를 독립적으로 관리하도록 상태 분리
+  const [genreStates, setGenreStates] = useState<Record<string, FilterState>>({})
+  const [platformStates, setPlatformStates] = useState<Record<string, FilterState>>({})
+  const [tagStates, setTagStates] = useState<Record<string, FilterState>>({})
+  
+  // 모달 내부에서 활성화된 서브 탭 ('genres' | 'platforms' | 'tags')
+  const [filterModalTab, setFilterModalTab] = useState<'genres' | 'platforms' | 'tags'>('genres')
+
   const [searchQuery, setSearchQuery] = useState('')
   const [appliedSearchQuery, setAppliedSearchQuery] = useState('')
 
@@ -164,16 +218,16 @@ export default function App() {
   const [selectedEpisode, setSelectedEpisode] = useState<Episode | null>(null)
   const [readerText, setReaderText] = useState('')
   const [readHistory, setReadHistory] = useState<Record<string, Episode>>({})
-  
+  const [favorites, setFavorites] = useState<Novel[]>([])
+
   const fetchedRef = useRef(false)
   const [clearCacheKey, setClearCacheKey] = useState(0)
 
-  // 뷰어 개선용 상태 변수들
   const [showReaderUI, setShowReaderUI] = useState(true)
   const [contentHeight, setContentHeight] = useState(0)
   const [scrollViewHeight, setScrollViewHeight] = useState(0)
-  const [scrollProgress, setScrollProgress] = useState(0) // 💡 현재 스크롤 비율 (0 ~ 100)
-  const isSliderMoving = useRef(false) // 사용자가 슬라이더 조작 중 스크롤 이벤트 혼선 방지
+  const [scrollProgress, setScrollProgress] = useState(0) 
+  const isSliderMoving = useRef(false) 
 
   useEffect(() => {
     (async () => {
@@ -189,52 +243,103 @@ export default function App() {
           setBaseDomain(savedDomain)
           setInputDomain(savedDomain)
         }
+
+        const savedFavorites = await AsyncStorage.getItem('novelFavorites')
+        if (savedFavorites) setFavorites(JSON.parse(savedFavorites))
       } catch (e) { console.log(e) }
     })()
   }, [])
 
-  const reloadNovels = (status: string, states: Record<string, GenreState>, search: string) => {
+  const reloadNovels = (
+    status: string, 
+    gStates: Record<string, FilterState>, 
+    pStates: Record<string, FilterState>, 
+    tStates: Record<string, FilterState>, 
+    search: string
+  ) => {
+    if (status === 'favorites') {
+      setStep('list')
+      return
+    }
     setNovels([])
     setPage(1)
     setHasMore(true)
     setStep('loading')
-    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, status, states, search))
+    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, status, gStates, pStates, tStates, search))
   }
 
   const switchStatus = (status: string) => {
     if (status === novelStatus) return
     setNovelStatus(status)
-    reloadNovels(status, genreStates, appliedSearchQuery)
+    reloadNovels(status, genreStates, platformStates, tagStates, appliedSearchQuery)
+  }
+
+  const toggleFavorite = async (novel: Novel) => {
+    try {
+      const isFav = favorites.some(fav => fav.id === novel.id)
+      let updatedFavorites: Novel[] = []
+      
+      if (isFav) {
+        updatedFavorites = favorites.filter(fav => fav.id !== novel.id)
+      } else {
+        updatedFavorites = [...favorites, novel]
+      }
+      
+      setFavorites(updatedFavorites)
+      await AsyncStorage.setItem('novelFavorites', JSON.stringify(updatedFavorites))
+    } catch (e) { console.log(e) }
   }
 
   const handleSearch = () => {
+    const targetStatus = novelStatus === 'favorites' ? 'ongoing-or-hiatus' : novelStatus
+    setNovelStatus(targetStatus)
     setAppliedSearchQuery(searchQuery)
-    reloadNovels(novelStatus, genreStates, searchQuery)
+    reloadNovels(targetStatus, genreStates, platformStates, tagStates, searchQuery)
   }
 
   const clearSearch = () => {
     setSearchQuery('')
     setAppliedSearchQuery('')
-    reloadNovels(novelStatus, genreStates, '')
+    reloadNovels(novelStatus, genreStates, platformStates, tagStates, '')
   }
 
-  const toggleGenre = (value: string) => {
-    setGenreStates(prev => {
+  // 💡 선택한 탭에 따라 상태 필터를 토글하는 공용 함수로 개편
+  const toggleFilterItem = (tab: 'genres' | 'platforms' | 'tags', value: string) => {
+    const setter = tab === 'genres' ? setGenreStates : tab === 'platforms' ? setPlatformStates : setTagStates
+    setter(prev => {
       const current = prev[value] || 'none'
-      const next: GenreState = current === 'none' ? 'include' : current === 'include' ? 'exclude' : 'none'
+      const next: FilterState = current === 'none' ? 'include' : current === 'include' ? 'exclude' : 'none'
       const newStates = { ...prev, [value]: next }
       if (next === 'none') delete newStates[value]
       return newStates
     })
   }
 
-  const applyGenres = () => {
+  const applyFilters = () => {
     setShowGenreModal(false)
-    reloadNovels(novelStatus, genreStates, appliedSearchQuery)
+    const targetStatus = novelStatus === 'favorites' ? 'ongoing-or-hiatus' : novelStatus
+    setNovelStatus(targetStatus)
+    reloadNovels(targetStatus, genreStates, platformStates, tagStates, appliedSearchQuery)
   }
 
-  const clearGenres = () => {
+  const clearAllFilters = () => {
     setGenreStates({})
+    setPlatformStates({})
+    setTagStates({})
+  }
+
+  const removeSingleFilter = (tab: 'genres' | 'platforms' | 'tags', value: string) => {
+    const states = tab === 'genres' ? genreStates : tab === 'platforms' ? platformStates : tagStates
+    const setter = tab === 'genres' ? setGenreStates : tab === 'platforms' ? setPlatformStates : setTagStates
+    const newStates = { ...states }
+    delete newStates[value]
+    setter(newStates)
+    
+    // 제거 즉시 새로고침 반영
+    const nextGenres = tab === 'genres' ? newStates : genreStates
+    const nextPlatforms = tab === 'platforms' ? newStates : platformStates
+    const nextTags = tab === 'tags' ? newStates : tagStates
+    reloadNovels(novelStatus, nextGenres, nextPlatforms, nextTags, appliedSearchQuery)
   }
 
   const saveReadHistory = async (novelId: string, episode: Episode) => {
@@ -281,7 +386,7 @@ export default function App() {
   const handleClearCacheAndCookie = () => {
     Alert.alert(
       "캐시 및 인증 정보 초기화",
-      "웹뷰에 저장된 모든 세션 쿠키와 캐시가 삭제됩니다. 클라우드플레어 보안 검사가 다시 작동하는지 테스트하시겠습니까?",
+      "웹뷰에 저장된 모든 세션 쿠키와 캐시가 삭제됩니다. 보안 검사가 재작동하는지 테스트하시겠습니까?",
       [
         { text: "취소", style: "cancel" },
         { 
@@ -296,7 +401,7 @@ export default function App() {
             setStep('auth')
             setShowSettingsModal(false)
             setClearCacheKey(prev => prev + 1)
-            Alert.alert("초기화 완료", "모든 데이터가 비워졌습니다. 보안인증을 다시 시작합니다.")
+            Alert.alert("초기화 완료", "보안인증을 다시 시작합니다.")
           } 
         }
       ]
@@ -308,11 +413,8 @@ export default function App() {
       const msg = JSON.parse(event.nativeEvent.data)
       if (msg.type === 'novels') {
         const newNovels = msg.data.novels || []
-        if (newNovels.length < 20) {
-          setHasMore(false)
-        } else {
-          setHasMore(true)
-        }
+        if (newNovels.length < 20) setHasMore(false)
+        else setHasMore(true)
 
         if (msg.page === 1) setNovels(newNovels)
         else setNovels(prev => [...prev, ...newNovels])
@@ -326,10 +428,9 @@ export default function App() {
         setStep('episodes')
       } else if (msg.type === 'reader') {
         setReaderText(msg.text)
-        setScrollProgress(0) // 새 본문 로드 시 스크롤 진행도 초기화
+        setScrollProgress(0) 
         setStep('reader')
       } else if (msg.type === 'error') {
-        console.log('에러:', msg.message)
         setIsMoreLoading(false)
         setHasMore(false)
         if (step === 'loading') setStep('list')
@@ -344,7 +445,11 @@ export default function App() {
     const domainKey = baseDomain.replace(/^https?:\/\//, '')
     if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes(domainKey)) {
       fetchedRef.current = true
-      webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates, appliedSearchQuery))
+      if (novelStatus !== 'favorites') {
+        webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery))
+      } else {
+        setStep('list')
+      }
     }
 
     if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5) {
@@ -353,9 +458,9 @@ export default function App() {
   }
 
   const loadMoreNovels = () => {
-    if (isMoreLoading || !hasMore || step !== 'list') return
+    if (novelStatus === 'favorites' || isMoreLoading || !hasMore || step !== 'list') return
     setIsMoreLoading(true)
-    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(page + 1, novelStatus, genreStates, appliedSearchQuery))
+    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(page + 1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery))
   }
 
   const fetchEpisodes = (novel: Novel) => {
@@ -376,9 +481,8 @@ export default function App() {
     webviewRef.current?.injectJavaScript(`window.location.href = "${targetUrl}";`)
   }
 
-  // 💡 스크롤 이동 시 현재 스크롤 퍼센트를 계산하는 핸들러
   const handleScrollEvent = (event: any) => {
-    if (isSliderMoving.current) return // 슬라이더 조작 중이면 무시
+    if (isSliderMoving.current) return 
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
     const maxScrollY = contentSize.height - layoutMeasurement.height
     if (maxScrollY > 0) {
@@ -387,7 +491,6 @@ export default function App() {
     }
   }
 
-  // 💡 슬라이더 조작에 따라 원하는 위치로 스크롤을 동기화시키는 함수
   const handleSliderValueChange = (value: number) => {
     setScrollProgress(value)
     const maxScrollY = contentHeight - scrollViewHeight
@@ -400,7 +503,14 @@ export default function App() {
   const currentEpIndex = selectedEpisode ? episodes.findIndex(ep => ep.id === selectedEpisode.id) : -1
   const hasPrev = currentEpIndex < episodes.length - 1 && currentEpIndex !== -1
   const hasNext = currentEpIndex > 0
+  
+  // 전체 총 활성화된 필터 개수 계산
   const activeGenreCount = Object.values(genreStates).filter(s => s !== 'none').length
+  const activePlatformCount = Object.values(platformStates).filter(s => s !== 'none').length
+  const activeTagCount = Object.values(tagStates).filter(s => s !== 'none').length
+  const totalActiveFilterCount = activeGenreCount + activePlatformCount + activeTagCount
+
+  const displayNovels = novelStatus === 'favorites' ? favorites : novels
 
   return (
     <SafeAreaView style={[styles.container, isDarkMode && styles.containerDark]}>
@@ -427,42 +537,73 @@ export default function App() {
         />
       </View>
 
-      {/* 장르 선택 모달 */}
+      {/* 💡 3단 구조 통합 고급 필터 모달 */}
       <Modal visible={showGenreModal} animationType="slide" presentationStyle="pageSheet">
         <SafeAreaView style={[styles.container, isDarkMode && styles.containerDark]}>
           <View style={[styles.modalHeader, isDarkMode && styles.modalHeaderDark]}>
             <TouchableOpacity onPress={() => setShowGenreModal(false)}>
               <Text style={[styles.modalCancel, isDarkMode && styles.textDarkGrey]}>취소</Text>
             </TouchableOpacity>
-            <Text style={[styles.modalTitle, isDarkMode && styles.textDark]}>장르 선택</Text>
-            <TouchableOpacity onPress={applyGenres}>
+            <Text style={[styles.modalTitle, isDarkMode && styles.textDark]}>상세 필터 검색</Text>
+            <TouchableOpacity onPress={applyFilters}>
               <Text style={styles.modalApply}>적용</Text>
             </TouchableOpacity>
           </View>
-          <TouchableOpacity style={[styles.clearBtn, isDarkMode && styles.btnDarkGrey]} onPress={clearGenres}>
-            <Text style={[styles.clearBtnText, isDarkMode && styles.textDark]}>선택 초기화 ({activeGenreCount}개 선택됨)</Text>
+
+          {/* 💡 대분류 3단 탭 인터페이스 구조 */}
+          <View style={[styles.filterTabContainer, isDarkMode && styles.filterTabContainerDark]}>
+            <TouchableOpacity 
+              style={[styles.filterSubTab, filterModalTab === 'genres' && styles.filterSubTabActive]} 
+              onPress={() => setFilterModalTab('genres')}
+            >
+              <Text style={[styles.filterSubTabText, filterModalTab === 'genres' && styles.filterSubTabTextActive, isDarkMode && styles.textDark]}>
+                장르 ({activeGenreCount})
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity 
+              style={[styles.filterSubTab, filterModalTab === 'platforms' && styles.filterSubTabActive]} 
+              onPress={() => setFilterModalTab('platforms')}
+            >
+              <Text style={[styles.filterSubTabText, filterModalTab === 'platforms' && styles.filterSubTabTextActive, isDarkMode && styles.textDark]}>
+                플랫폼 ({activePlatformCount})
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity 
+              style={[styles.filterSubTab, filterModalTab === 'tags' && styles.filterSubTabActive]} 
+              onPress={() => setFilterModalTab('tags')}
+            >
+              <Text style={[styles.filterSubTabText, filterModalTab === 'tags' && styles.filterSubTabTextActive, isDarkMode && styles.textDark]}>
+                태그 ({activeTagCount})
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          <TouchableOpacity style={[styles.clearBtn, isDarkMode && styles.btnDarkGrey]} onPress={clearAllFilters}>
+            <Text style={[styles.clearBtnText, isDarkMode && styles.textDark]}>모든 필터 초기화 ({totalActiveFilterCount}개 선택됨)</Text>
           </TouchableOpacity>
-          <Text style={styles.genreHint}>1번 탭 = 포함 ✓　2번 탭 = 제외 ✕　3번 탭 = 초기화</Text>
+          <Text style={styles.genreHint}>1번 선택 = 포함 ✓　2번 선택 = 제외 ✕　3번 선택 = 해제</Text>
+          
           <ScrollView contentContainerStyle={styles.genreGrid}>
-            {GENRES.map(genre => {
-              const state = genreStates[genre.value] || 'none'
+            {FILTER_DATA[filterModalTab].map(item => {
+              const currentStates = filterModalTab === 'genres' ? genreStates : filterModalTab === 'platforms' ? platformStates : tagStates
+              const state = currentStates[item.value] || 'none'
               return (
                 <TouchableOpacity
-                  key={genre.value}
+                  key={item.value}
                   style={[
                     styles.genreChip,
                     isDarkMode && styles.genreChipDark,
                     state === 'include' && styles.genreChipInclude,
                     state === 'exclude' && styles.genreChipExclude,
                   ]}
-                  onPress={() => toggleGenre(genre.value)}
+                  onPress={() => toggleFilterItem(filterModalTab, item.value)}
                 >
                   <Text style={[
                     styles.genreChipText,
                     isDarkMode && styles.textDark,
                     (state === 'include' || state === 'exclude') && styles.genreChipTextActive,
                   ]}>
-                    {state === 'include' ? '✓ ' : state === 'exclude' ? '✕ ' : ''}{genre.label}
+                    {state === 'include' ? '✓ ' : state === 'exclude' ? '✕ ' : ''}{item.label}
                   </Text>
                 </TouchableOpacity>
               )
@@ -532,10 +673,9 @@ export default function App() {
             </View>
           )}
 
-          {/* 뷰어 화면 (개선본) */}
+          {/* 뷰어 화면 */}
           {step === 'reader' && selectedEpisode && (
             <View style={{ flex: 1, position: 'relative' }}>
-              {/* 상단바 */}
               {showReaderUI && (
                 <View style={[styles.readerHeaderBar, isDarkMode && styles.readerHeaderBarDark]}>
                   <TouchableOpacity style={styles.backBtn} onPress={() => setStep('episodes')}>
@@ -547,7 +687,6 @@ export default function App() {
                 </View>
               )}
 
-              {/* 본문 스크롤 영역 */}
               <ScrollView 
                 ref={readerScrollRef}
                 style={styles.readerScroll} 
@@ -556,7 +695,7 @@ export default function App() {
                   { paddingTop: showReaderUI ? 70 : 20, paddingBottom: showReaderUI ? 150 : 40 }
                 ]}
                 onScroll={handleScrollEvent}
-                scrollEventThrottle={16} // 스크롤 감지 주기 정밀화
+                scrollEventThrottle={16}
                 onContentSizeChange={(w, h) => setContentHeight(h)}
                 onLayout={(e) => setScrollViewHeight(e.nativeEvent.layout.height)}
               >
@@ -565,10 +704,8 @@ export default function App() {
                 </TouchableOpacity>
               </ScrollView>
 
-              {/* 하단 제어 바 패널 (슬라이더 + 이동버튼 통합 레이아웃) */}
               {showReaderUI && (
                 <View style={[styles.bottomControlPanel, isDarkMode && styles.bottomControlPanelDark]}>
-                  {/* 💡 자유 스크롤 제어 슬라이더 및 진행률 수치 표기 */}
                   <View style={styles.sliderWrapper}>
                     <Text style={[styles.progressIndicatorText, isDarkMode && styles.textDark]}>
                       진행도: {scrollProgress}%
@@ -588,7 +725,6 @@ export default function App() {
                     />
                   </View>
 
-                  {/* 하단 내비게이션 버튼 (이전화 / 다음화) */}
                   <View style={styles.bottomNavRow}> 
                     <TouchableOpacity
                       style={[styles.navButton, !hasPrev && styles.disabledBtn, !hasPrev && isDarkMode && styles.disabledBtnDark]}
@@ -613,9 +749,35 @@ export default function App() {
           {/* 에피소드 목록 화면 */}
           {step === 'episodes' && selectedNovel && (
             <View style={{ flex: 1 }}>
-              <TouchableOpacity style={styles.backBtn} onPress={() => setStep('list')}>
-                <Text style={styles.backText}>← 소설 목록</Text>
-              </TouchableOpacity>
+              <View style={[
+                styles.modalHeader, 
+                isDarkMode && styles.modalHeaderDark, 
+                { paddingHorizontal: 4, height: 56, borderBottomWidth: 1 }
+              ]}>
+                <TouchableOpacity 
+                  style={{ paddingHorizontal: 12, paddingVertical: 10 }} 
+                  onPress={() => setStep('list')}
+                >
+                  <Text style={[styles.backText, { fontSize: 16, fontWeight: '600' }]}>← 소설 목록</Text>
+                </TouchableOpacity>
+                
+                <Text numberOfLines={1} style={[
+                  { fontSize: 15, fontWeight: '600', maxWidth: '50%' }, 
+                  isDarkMode ? styles.textDark : { color: '#333' }
+                ]}>
+                  {selectedNovel.title}
+                </Text>
+
+                <TouchableOpacity 
+                  style={{ width: 48, height: 48, justifyContent: 'center', alignItems: 'center' }} 
+                  onPress={() => toggleFavorite(selectedNovel)}
+                >
+                  <Text style={{ fontSize: 24, textAlign: 'center' }}>
+                    {favorites.some(fav => fav.id === selectedNovel.id) ? '⭐' : '☆'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
               <ScrollView style={{ flex: 1 }}>
                 <View style={[styles.detailHeader, isDarkMode && styles.detailHeaderDark]}>
                   <Text style={[styles.title, isDarkMode && styles.textDark]}>{selectedNovel.title}</Text>
@@ -649,13 +811,19 @@ export default function App() {
             </View>
           )}
 
-          {/* 소설 탐색 목록 화면 */}
+          {/* 소설 탐색 목록 및 라이브러리 화면 */}
           {step === 'list' && (
             <View style={{ flex: 1 }}>
               <View style={styles.listHeaderRow}>
                 <Text style={[styles.listTitle, isDarkMode && styles.textDark]}>📚 NTK 소설</Text>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <View style={[styles.tabContainer, isDarkMode && styles.tabContainerDark]}>
+                    <TouchableOpacity
+                      style={[styles.tab, novelStatus === 'favorites' && styles.tabActive, novelStatus === 'favorites' && isDarkMode && styles.tabActiveDark]}
+                      onPress={() => switchStatus('favorites')}
+                    >
+                      <Text style={[styles.tabText, novelStatus === 'favorites' && styles.tabTextActive]}>내 서재</Text>
+                    </TouchableOpacity>
                     <TouchableOpacity
                       style={[styles.tab, novelStatus === 'ongoing-or-hiatus' && styles.tabActive, novelStatus === 'ongoing-or-hiatus' && isDarkMode && styles.tabActiveDark]}
                       onPress={() => switchStatus('ongoing-or-hiatus')}
@@ -671,7 +839,7 @@ export default function App() {
                   </View>
                   
                   <TouchableOpacity style={[styles.settingsToggleBtn, isDarkMode && styles.btnDarkGrey]} onPress={() => setShowSettingsModal(true)}>
-                    <Text style={{ fontSize: 18 }}>⚙️</Text>
+                    <Text style={{ fontSize: 16 }}>⚙️</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -699,34 +867,43 @@ export default function App() {
                 )}
               </View>
 
+              {/* 💡 활성화된 3중 필터 총 개수 표시 버튼 */}
               <TouchableOpacity
-                style={[styles.genreFilterBtn, isDarkMode && styles.btnDarkGrey, activeGenreCount > 0 && styles.genreFilterBtnActive]}
+                style={[styles.genreFilterBtn, isDarkMode && styles.btnDarkGrey, totalActiveFilterCount > 0 && styles.genreFilterBtnActive]}
                 onPress={() => setShowGenreModal(true)}
               >
-                <Text style={[styles.genreFilterText, isDarkMode && styles.textDark, activeGenreCount > 0 && styles.genreFilterTextActive]}>
-                  🏷 {activeGenreCount === 0 ? '장르 필터' : `${activeGenreCount}개 장르 선택됨`}
+                <Text style={[styles.genreFilterText, isDarkMode && styles.textDark, totalActiveFilterCount > 0 && styles.genreFilterTextActive]}>
+                  🏷 {totalActiveFilterCount === 0 ? '고급 필터 (장르·플랫폼·태그)' : `${totalActiveFilterCount}개 필터 선택됨`}
                 </Text>
               </TouchableOpacity>
 
-              {activeGenreCount > 0 && (
+              {/* 💡 선택된 활성 필터 수평 스크롤 표시줄 개편 */}
+              {totalActiveFilterCount > 0 && (
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.selectedGenreRow}>
+                  {/* 장르 출력 */}
                   {Object.entries(genreStates).map(([value, state]) => {
-                    if (state === 'none') return null
-                    const genre = GENRES.find(g => g.value === value)
+                    const label = FILTER_DATA.genres.find(g => g.value === value)?.label
                     return (
-                      <TouchableOpacity
-                        key={value}
-                        style={[styles.selectedGenreTag, state === 'exclude' && styles.selectedGenreTagExclude]}
-                        onPress={() => {
-                          const newStates = { ...genreStates }
-                          delete newStates[value]
-                          setGenreStates(newStates)
-                          reloadNovels(novelStatus, newStates, appliedSearchQuery)
-                        }}
-                      >
-                        <Text style={styles.selectedGenreTagText}>
-                          {state === 'include' ? '✓ ' : '✕ '}{genre?.label} ×
-                        </Text>
+                      <TouchableOpacity key={`g-${value}`} style={[styles.selectedGenreTag, state === 'exclude' && styles.selectedGenreTagExclude]} onPress={() => removeSingleFilter('genres', value)}>
+                        <Text style={styles.selectedGenreTagText}>{state === 'include' ? '✓ ' : '✕ '}{label} ×</Text>
+                      </TouchableOpacity>
+                    )
+                  })}
+                  {/* 플랫폼 출력 */}
+                  {Object.entries(platformStates).map(([value, state]) => {
+                    const label = FILTER_DATA.platforms.find(p => p.value === value)?.label
+                    return (
+                      <TouchableOpacity key={`p-${value}`} style={[styles.selectedGenreTag, { backgroundColor: '#34C759' }, state === 'exclude' && styles.selectedGenreTagExclude]} onPress={() => removeSingleFilter('platforms', value)}>
+                        <Text style={styles.selectedGenreTagText}>{state === 'include' ? '✓ ' : '✕ '}{label} ×</Text>
+                      </TouchableOpacity>
+                    )
+                  })}
+                  {/* 태그 출력 */}
+                  {Object.entries(tagStates).map(([value, state]) => {
+                    const label = FILTER_DATA.tags.find(t => t.value === value)?.label
+                    return (
+                      <TouchableOpacity key={`t-${value}`} style={[styles.selectedGenreTag, { backgroundColor: '#5856D6' }, state === 'exclude' && styles.selectedGenreTagExclude]} onPress={() => removeSingleFilter('tags', value)}>
+                        <Text style={styles.selectedGenreTagText}>{state === 'include' ? '✓ ' : '✕ '}{label} ×</Text>
                       </TouchableOpacity>
                     )
                   })}
@@ -734,22 +911,34 @@ export default function App() {
               )}
 
               <FlatList
-                data={novels}
+                data={displayNovels}
                 keyExtractor={(item, index) => item.id + index}
-                renderItem={({ item }) => (
-                  <TouchableOpacity style={[styles.card, isDarkMode && styles.borderDark]} onPress={() => fetchEpisodes(item)}>
-                    <Text style={[styles.novelTitle, isDarkMode && styles.textDark]}>{item.title}</Text>
-                    <Text style={[styles.novelAuthor, isDarkMode && styles.textDarkGrey]}>{item.author} · {item.genre} · {item.episodeCount}화</Text>
-                  </TouchableOpacity>
-                )}
+                renderItem={({ item }) => {
+                  const isFav = favorites.some(fav => fav.id === item.id)
+                  return (
+                    <View style={[styles.cardContainer, isDarkMode && styles.borderDark]}>
+                      <TouchableOpacity style={{ flex: 1, padding: 16 }} onPress={() => fetchEpisodes(item)}>
+                        <Text style={[styles.novelTitle, isDarkMode && styles.textDark]}>{item.title}</Text>
+                        <Text style={[styles.novelAuthor, isDarkMode && styles.textDarkGrey]}>
+                          {item.author} · {item.genre} {item.episodeCount ? `· ${item.episodeCount}화` : ''}
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={styles.favoriteListBtn} onPress={() => toggleFavorite(item)}>
+                        <Text style={{ fontSize: 20 }}>{isFav ? '⭐' : '☆'}</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )
+                }}
                 ListEmptyComponent={!isMoreLoading ? (
                   <View style={styles.center}>
-                    <Text style={{ marginTop: 40, color: '#999' }}>검색 결과가 없습니다.</Text>
+                    <Text style={{ marginTop: 40, color: '#999' }}>
+                      {novelStatus === 'favorites' ? '서재가 비어있습니다. 작품을 즐겨찾기(⭐) 해보세요!' : '검색 결과가 없습니다.'}
+                    </Text>
                   </View>
                 ) : null}
-                onEndReached={loadMoreNovels}
+                onEndReached={novelStatus === 'favorites' ? null : loadMoreNovels}
                 onEndReachedThreshold={0.1}
-                ListFooterComponent={isMoreLoading && hasMore ? <ActivityIndicator style={{ margin: 20 }} /> : null}
+                ListFooterComponent={isMoreLoading && hasMore && novelStatus !== 'favorites' ? <ActivityIndicator style={{ margin: 20 }} /> : null}
               />
             </View>
           )}
@@ -765,12 +954,12 @@ const styles = StyleSheet.create({
   webviewVisible: { ...StyleSheet.absoluteFillObject, zIndex: 999, backgroundColor: '#fff' },
   webviewHidden: { width: 0, height: 0, position: 'absolute', opacity: 0 },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  listHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingRight: 16 },
-  listTitle: { fontSize: 22, fontWeight: 'bold', margin: 16 },
+  listHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingRight: 10 },
+  listTitle: { fontSize: 20, fontWeight: 'bold', margin: 16 },
   tabContainer: { flexDirection: 'row', backgroundColor: '#f0f0f0', borderRadius: 20, padding: 3 },
-  tab: { paddingHorizontal: 16, paddingVertical: 6, borderRadius: 17 },
+  tab: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 17 },
   tabActive: { backgroundColor: '#fff', elevation: 2, shadowColor: '#000', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.2, shadowRadius: 1 },
-  tabText: { fontSize: 13, color: '#888', fontWeight: 'bold' },
+  tabText: { fontSize: 12, color: '#888', fontWeight: 'bold' },
   tabTextActive: { color: '#007AFF' },
   searchContainer: { flexDirection: 'row', paddingHorizontal: 16, marginBottom: 12, alignItems: 'center' },
   searchInput: { flex: 1, backgroundColor: '#f0f0f0', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, fontSize: 15 },
@@ -782,7 +971,7 @@ const styles = StyleSheet.create({
   genreFilterBtnActive: { backgroundColor: '#007AFF' },
   genreFilterText: { fontSize: 13, color: '#333', fontWeight: '600' },
   genreFilterTextActive: { color: '#fff' },
-  selectedGenreRow: { paddingHorizontal: 16, marginBottom: 8, flexGrow: 0 },
+  selectedGenreRow: { paddingHorizontal: 16, marginBottom: 8, flexGrow: 0, flexDirection: 'row' },
   selectedGenreTag: { backgroundColor: '#007AFF', borderRadius: 16, paddingHorizontal: 12, paddingVertical: 5, marginRight: 6 },
   selectedGenreTagExclude: { backgroundColor: '#FF3B30' },
   selectedGenreTagText: { color: '#fff', fontSize: 12, fontWeight: '600' },
@@ -808,6 +997,8 @@ const styles = StyleSheet.create({
   backBtn: { padding: 16 },
   backText: { fontSize: 16, color: '#007AFF' },
   card: { padding: 16, borderBottomWidth: 1, borderBottomColor: '#eee' },
+  cardContainer: { flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#eee', justifyContent: 'space-between' },
+  favoriteListBtn: { padding: 16, justifyContent: 'center', alignItems: 'center' },
   novelTitle: { fontSize: 16, fontWeight: 'bold' },
   readNovelTitle: { color: '#007AFF' },
   novelAuthor: { fontSize: 14, color: '#666', marginTop: 2 },
@@ -819,20 +1010,19 @@ const styles = StyleSheet.create({
   actionButtonText: { fontSize: 14, fontWeight: 'bold' },
   resumeButton: { backgroundColor: '#007AFF' },
   resumeButtonText: { color: '#fff', fontSize: 14, fontWeight: 'bold' },
-  bottomNav: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 40, borderTopWidth: 1, borderTopColor: '#eee', paddingTop: 20 },
   navButton: { paddingVertical: 12, paddingHorizontal: 24, backgroundColor: '#007AFF', borderRadius: 24 },
   navButtonText: { color: '#fff', fontWeight: 'bold' },
   disabledBtn: { backgroundColor: '#f0f0f0' },
   disabledBtnText: { color: '#aaa' },
   settingsToggleBtn: { padding: 8, backgroundColor: '#f0f0f0', borderRadius: 50 },
 
-  // 다크모드 전용 스타일
+  // 다크모드 스타일
   containerDark: { backgroundColor: '#121212' },
   textDark: { color: '#e0e0e0' },
   textDarkGrey: { color: '#888' },
   borderDark: { borderBottomColor: '#2c2c2c', borderTopColor: '#2c2c2c' },
   btnDarkGrey: { backgroundColor: '#2c2c2c' },
-  modalHeaderDark: { borderBottomColor: '#2c2c2c' },
+  modalHeaderDark: { borderBottomColor: '#2c2c2c', backgroundColor: '#1a1a1a' },
   genreChipDark: { backgroundColor: '#1e1e1e', borderColor: '#333' },
   detailHeaderDark: { backgroundColor: '#1a1a1a', borderBottomColor: '#2c2c2c' },
   infoBoxDark: { backgroundColor: '#222', borderColor: '#333' },
@@ -842,7 +1032,7 @@ const styles = StyleSheet.create({
   tabActiveDark: { backgroundColor: '#333' },
   searchInputDark: { backgroundColor: '#222', color: '#fff' },
 
-  // 설정 창 스타일
+  // 설정 레이아웃
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', padding: 20 },
   settingsBox: { width: '100%', maxWidth: 340, backgroundColor: '#fff', borderRadius: 12, padding: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 5 },
   settingsBoxDark: { backgroundColor: '#1e1e1e' },
@@ -860,75 +1050,24 @@ const styles = StyleSheet.create({
   settingsCancelText: { fontSize: 14, fontWeight: '600', color: '#333' },
   settingsSaveBtn: { flex: 1, paddingVertical: 12, backgroundColor: '#007AFF', borderRadius: 8, alignItems: 'center' },
   settingsSaveText: { fontSize: 14, fontWeight: '600', color: '#fff' },
-
-  // 디버깅 캐시 삭제 버튼 스타일
   clearCacheBtnAction: { width: '100%', paddingVertical: 12, backgroundColor: '#FF9500', borderRadius: 8, alignItems: 'center' },
   clearCacheBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 14 },
 
-  // 뷰어 고도화 탑바 스타일
-  readerHeaderBar: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 60,
-    backgroundColor: '#ffffff',
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderBottomWidth: 1,
-    borderBottomColor: '#eee',
-    zIndex: 10,
-    paddingHorizontal: 4,
-  },
-  readerHeaderBarDark: {
-    backgroundColor: '#1a1a1a',
-    borderBottomColor: '#2c2c2c',
-  },
-  readerHeaderTitle: {
-    fontSize: 14,
-    fontWeight: '600',
-    flex: 1,
-    marginRight: 16,
-    textAlign: 'right',
-    color: '#333',
-  },
+  readerHeaderBar: { position: 'absolute', top: 0, left: 0, right: 0, height: 60, backgroundColor: '#ffffff', flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#eee', zIndex: 10, paddingHorizontal: 4 },
+  readerHeaderBarDark: { backgroundColor: '#1a1a1a', borderBottomColor: '#2c2c2c' },
+  readerHeaderTitle: { fontSize: 14, fontWeight: '600', flex: 1, marginRight: 16, textAlign: 'right', color: '#333' },
+  bottomControlPanel: { position: 'absolute', bottom: 0, left: 0, right: 0, backgroundColor: '#ffffff', borderTopWidth: 1, borderTopColor: '#eee', zIndex: 10, paddingBottom: 16 },
+  bottomControlPanelDark: { backgroundColor: '#1a1a1a', borderTopColor: '#2c2c2c' },
+  sliderWrapper: { paddingHorizontal: 20, paddingTop: 12, alignItems: 'center' },
+  progressIndicatorText: { fontSize: 12, fontWeight: '600', color: '#666', marginBottom: 4 },
+  readerSlider: { width: '100%', height: 40 },
+  bottomNavRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 30, marginTop: 4 },
 
-  // 💡 하단 통합 컨트롤 패널 스타일 (슬라이더 영역 + 이동 버튼 통합)
-  bottomControlPanel: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: '#ffffff',
-    borderTopWidth: 1,
-    borderTopColor: '#eee',
-    zIndex: 10,
-    paddingBottom: 16,
-  },
-  bottomControlPanelDark: {
-    backgroundColor: '#1a1a1a',
-    borderTopColor: '#2c2c2c',
-  },
-  sliderWrapper: {
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    alignItems: 'center',
-  },
-  progressIndicatorText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#666',
-    marginBottom: 4,
-  },
-  readerSlider: {
-    width: '100%',
-    height: 40,
-  },
-  bottomNavRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 30,
-    marginTop: 4,
-  }
+  // 💡 새 필터용 추가 스타일
+  filterTabContainer: { flexDirection: 'row', backgroundColor: '#f0f0f0', marginHorizontal: 16, marginTop: 10, borderRadius: 8, padding: 3 },
+  filterTabContainerDark: { backgroundColor: '#222' },
+  filterSubTab: { flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: 6 },
+  filterSubTabActive: { backgroundColor: '#007AFF' },
+  filterSubTabText: { fontSize: 13, fontWeight: 'bold', color: '#666' },
+  filterSubTabTextActive: { color: '#fff' },
 })
