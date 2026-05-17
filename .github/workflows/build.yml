@@ -34,31 +34,31 @@ jobs:
           EXPO_NO_TELEMETRY: 1
         run: npx expo prebuild --platform ios
 
-      # 5. 유료 개발자 인증서 서명(Signing) 없이 Xcode 컴파일을 강제로 수행합니다.
-      # 임시로 단독 실행 바이너리(.app)를 컴파일해내는 핵심 단계입니다.
-      - name: Xcode 수동 컴파일 (서명 패스)
+      # 5. 유료 개발자 인증서 서명과 유효성 검사를 완전히 무시하고 특정 폴더로 컴파일 결과물을 강제 주입합니다.
+      - name: Xcode 수동 컴파일 (서명 및 아키텍처 강제 지정)
         run: |
           cd ios
           xcodebuild -workspace *.xcworkspace \
                      -scheme "ntknovelapp" \
                      -configuration Release \
                      -sdk iphoneos \
+                     -derivedDataPath build \
                      CODE_SIGNING_ALLOWED=NO \
                      CODE_SIGNING_REQUIRED=NO \
+                     ARCHS=arm64 \
                      clean build
-                     
-      # 6. 컴파일 완료된 .app 폴더를 LiveContainer가 인식할 수 있는 .ipa 파일 포맷으로 강제 크래프팅(압축)합니다.
+
+      # 6. 컴파일 완료된 .app 폴더를 찾아 LiveContainer용 .ipa 파일 포맷으로 압축합니다.
+      # 고정된 경로(build/Build/Products/Release-iphoneos/)에서 바이너리를 안전하게 긁어옵니다.
       - name: 임시 인증서 기반 .ipa 파일 빌드 및 패키징
         run: |
           mkdir -p Payload
-          # 빌드 결과물 물리 경로를 찾아 Payload 폴더 내부로 복사합니다.
           cp -r ios/build/Build/Products/Release-iphoneos/*.app Payload/
-          # Payload 폴더 전체를 zip으로 압축하면서 확장자를 .ipa로 지정합니다.
           zip -r ntk-viewer.ipa Payload
 
-      # 7. 완성된 .ipa 파일을 GitHub 웹사이트에서 다운로드할 수 있도록 클라우드에 업로드합니다.
+      # 7. 완성된 .ipa 파일 산출물 업로드
       - name: 완성된 .ipa 파일 산출물 업로드
         uses: actions/upload-artifact@v4
         with:
           name: ios-app-binary
-          path: ntk-viewer.ipaㅁ
+          path: ntk-viewer.ipa
