@@ -178,7 +178,7 @@ export default function App() {
   const [clearCacheKey, setClearCacheKey] = useState(0);
 
   const [step, setStep] = useState<'auth' | 'list' | 'loading' | 'episodes' | 'reader'>('auth');
-  const [showChallenge, setShowChallenge] = useState(false); // 🌟 타치요미식 하단 팝업 온오프 트리거
+  const [showChallenge, setShowChallenge] = useState(false); 
   const [novels, setNovels] = useState<Novel[]>([]);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(true);
@@ -214,9 +214,10 @@ export default function App() {
   const isSliderMoving = useRef(false); 
   const [readerFontSize, setReaderFontSize] = useState(17);
 
+  // 🌟 고정식 iOS 모바일 순정 사파리 유저에이전트 지정
   useEffect(() => {
     if (Platform.OS === 'ios') {
-      setWebViewCustomUA("Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1");
+      setWebViewCustomUA("Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1");
     }
   }, []);
 
@@ -400,18 +401,28 @@ export default function App() {
     } catch (e) { console.log(e); }
   };
 
+  // 🌟 초강력 초정밀 감지 필터로 업그레이드된 내비게이션 관리자
   const onNavigationStateChange = (navState: any) => {
-    // 🌟 핵심 판별: Cloudflare의 검증 화면 타이틀이나 챌린지 주소가 잡히면 팝업을 올립니다.
-    const isChallenge = navState.title?.includes('Just a moment') || navState.url.includes('challenges.cloudflare.com') || (navState.loading && navState.title === '');
+    const hasCloudflareTitle = 
+      navState.title?.includes('Just a moment') || 
+      navState.title?.includes('잠시만') ||
+      navState.title?.includes('Cloudflare') ||
+      (navState.loading && (navState.title === '' || navState.title === 'about:blank'));
+
+    const hasCloudflareUrl = 
+      navState.url.includes('challenges.cloudflare.com') || 
+      navState.url.includes('chk_jschl');
+
+    const isChallenge = hasCloudflareTitle || hasCloudflareUrl;
     
     if (isChallenge) {
-      setShowChallenge(true); // 팝업 오픈!
+      setShowChallenge(true); 
     }
 
     const domainKey = baseDomain.replace(/^https?:\/\//, '');
     if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes(domainKey)) {
       fetchedRef.current = true;
-      setShowChallenge(false); // 인증 성공 시 자동으로 하단 우회 팝업 닫기
+      setShowChallenge(false); 
       if (novelStatus !== 'favorites') {
         webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery));
       } else {
@@ -461,20 +472,25 @@ export default function App() {
     }
   };
 
-  const displayNovels = novelStatus === 'favorites' ? favorites : novels;
+  // 🌟 비상 수동 해제 버튼 트리거 함수
+  const triggerManualBypass = () => {
+    setTargetUrl(`${baseDomain}?manual_auth=${Date.now()}`);
+    setShowChallenge(true);
+  };
 
-  // 🌟 사용자가 강제로 인증 성공 처리 후 새로고침을 원할 때 쓸 수 있는 수동 탈출구 함수
   const manualBypassComplete = () => {
     setShowChallenge(false);
     fetchedRef.current = false;
     setTargetUrl(`${baseDomain}?auth_refresh=${Date.now()}`);
   };
 
+  const displayNovels = novelStatus === 'favorites' ? favorites : novels;
+
   return (
     <SafeAreaView style={[styles.container, isDarkMode && styles.containerDark]}>
       <StatusBar style={isDarkMode ? "light" : "dark"} />
 
-      {/* 📱 1. 메인 본진 레이아웃 (평소 리스트 및 독서 기능) */}
+      {/* 📱 1. 메인 본진 레이아웃 */}
       <View style={{ flex: 1 }}>
         <View style={[styles.header, isDarkMode && styles.headerDark]}>
           {step !== 'list' && (
@@ -494,6 +510,10 @@ export default function App() {
           <View style={styles.center}>
             <ActivityIndicator size="large" color="#007AFF" />
             <Text style={[styles.infoText, isDarkMode && styles.textDark]}>서버 우회 동기화 확인 중...</Text>
+            {/* 인증 확인 단계에서도 안 풀리면 수동으로 켤 수 있도록 배치 */}
+            <TouchableOpacity style={styles.emergencyRowBtn} onPress={triggerManualBypass}>
+              <Text style={styles.emergencyRowBtnText}>🔑 강제 수동 우회 창 열기</Text>
+            </TouchableOpacity>
           </View>
         )}
 
@@ -512,6 +532,11 @@ export default function App() {
               <TouchableOpacity style={styles.searchBtn} onPress={handleSearch}><Text style={{color:'#fff', fontWeight:'bold'}}>검색</Text></TouchableOpacity>
               <TouchableOpacity style={styles.filterTrigger} onPress={() => setShowGenreModal(true)}><Text style={{color:'#fff'}}>필터</Text></TouchableOpacity>
             </View>
+
+            {/* 🚨 타치요미식 수동 비상 차단 우회 버튼 (검색 영역 바로 밑 배치) */}
+            <TouchableOpacity style={styles.emergencyRowBtn} onPress={triggerManualBypass}>
+              <Text style={styles.emergencyRowBtnText}>⚠️ 데이터가 안 나오나요? Cloudflare 수동 인증하기</Text>
+            </TouchableOpacity>
 
             <View style={styles.tabRow}>
               {['favorites', 'ongoing', 'completed'].map(st => (
@@ -608,16 +633,16 @@ export default function App() {
         )}
       </View>
 
-      {/* 🚀 2. [타치요미 모드] Cloudflare 탐지 시 아래에서 풀 모달 팝업으로 올라오는 순정 웹뷰 브라우저 */}
+      {/* 🚀 2. [타치요미 모드] 하단 슬라이드 업 풀 스크린 인증 웹뷰 팝업 */}
       <Modal visible={showChallenge} animationType="slide" presentationStyle="overFullScreen">
         <SafeAreaView style={styles.tachiyomiContainer}>
           <View style={styles.tachiyomiHeader}>
-            <View>
+            <View style={{ flex: 1, paddingRight: 8 }}>
               <Text style={styles.tachiyomiTitle}>Cloudflare 보안 해제 중</Text>
-              <Text style={styles.tachiyomiSub}>'Just a moment' 화면이 풀릴 때까지 잠시 기다리거나 직접 클릭하세요.</Text>
+              <Text style={styles.tachiyomiSub} numberOfLines={1}>체크박스가 보이면 눌러서 인증을 완료하세요.</Text>
             </View>
             <TouchableOpacity style={styles.tachiyomiDoneBtn} onPress={manualBypassComplete}>
-              <Text style={styles.tachiyomiDoneBtnText}>완료</Text>
+              <Text style={styles.tachiyomiDoneBtnText}>인증 완료</Text>
             </TouchableOpacity>
           </View>
           
@@ -707,6 +732,11 @@ const styles = StyleSheet.create({
   searchBtn: { backgroundColor: '#007AFF', paddingHorizontal: 14, height: 38, justifyContent: 'center', borderRadius: 8, marginLeft: 6 },
   clearSearch: { marginRight: 8 },
   filterTrigger: { backgroundColor: '#34c759', paddingHorizontal: 12, height: 38, justifyContent: 'center', borderRadius: 8, marginLeft: 6 },
+  
+  // 🌟 가로 한 줄형 수동 비상벨 우회 버튼 디자인
+  emergencyRowBtn: { backgroundColor: '#ff9500', paddingVertical: 10, paddingHorizontal: 12, borderRadius: 8, marginHorizontal: 12, marginBottom: 12, alignItems: 'center' },
+  emergencyRowBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 13, textAlign: 'center' },
+
   tabRow: { flexDirection: 'row', paddingHorizontal: 12, marginBottom: 8 },
   tab: { paddingVertical: 6, paddingHorizontal: 14, borderRadius: 16, backgroundColor: '#eee', marginRight: 8 },
   tabActive: { backgroundColor: '#007AFF' },
@@ -741,7 +771,7 @@ const styles = StyleSheet.create({
   tachiyomiContainer: { flex: 1, backgroundColor: '#1c1c1e' },
   tachiyomiHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, backgroundColor: '#2c2c2e', borderBottomWidth: 1, borderColor: '#3a3a3c' },
   tachiyomiTitle: { color: '#fff', fontSize: 15, fontWeight: 'bold' },
-  tachiyomiSub: { color: '#aaa', fontSize: 11, marginTop: 2, maxWidth: '80%' },
+  tachiyomiSub: { color: '#aaa', fontSize: 12, marginTop: 2 },
   tachiyomiDoneBtn: { backgroundColor: '#34c759', paddingVertical: 8, paddingHorizontal: 16, borderRadius: 6 },
   tachiyomiDoneBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 13 },
   tachiyomiWebviewWrapper: { flex: 1, backgroundColor: '#fff' },
