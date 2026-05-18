@@ -204,8 +204,8 @@ export default function App() {
   const [showGenreModal, setShowGenreModal] = useState(false)
   const [showSettingsModal, setShowSettingsModal] = useState(false)
   const [isDarkMode, setIsDarkMode] = useState(false)
-  const [baseDomain, setBaseDomain] = useState('https://sbxh1.com')
-  const [inputDomain, setInputDomain] = useState('https://sbxh1.com')
+  const [baseDomain, setBaseDomain] = useState('https://sbxh2.com')
+  const [inputDomain, setInputDomain] = useState('https://sbxh2.com')
 
   const [isMoreLoading, setIsMoreLoading] = useState(false)
   const [selectedNovel, setSelectedNovel] = useState<Novel | null>(null)
