@@ -52,7 +52,20 @@ const FILTER_DATA = {
   ]
 };
 
-// Shadow DOM 접근용 안전 스크립트 (무결성 검사에 안전)
+// 🌟 [요청 반영] Shadow DOM 강제 오픈 변조 유저스크립트 완벽 복구
+const INJECTED_BEFORE_CONTENT = `
+  (function() {
+    if (Element.prototype.attachShadow && !Element.prototype.__attachShadow) {
+      Element.prototype.__attachShadow = Element.prototype.attachShadow;
+      Element.prototype.attachShadow = function(init) {
+        if (init && init.mode) { init.mode = 'open'; }
+        return this.__attachShadow(init);
+      };
+    }
+  })();
+  true;
+`;
+
 const EXTRACT_OPENED_SHADOW_JS = `
 (function() { 
   var checkCount = 0; 
@@ -203,7 +216,7 @@ export default function App() {
   const isSliderMoving = useRef(false); 
   const [readerFontSize, setReaderFontSize] = useState(17);
 
-  // ❌ 무한 루프를 유발하는 webViewCustomUA 전역 관리 및 설정 부분 완전 삭제 (순정 UA 모드)
+  // ❌ 무한 루프 유발 주범이었던 webViewCustomUA(임의 지정 고정 UA) 설정 로직 영구 삭제
 
   const saveReadingPosition = async (yOffset: number) => {
     if (!selectedNovel || !selectedEpisode) return;
@@ -630,7 +643,8 @@ export default function App() {
               ref={webviewRef}
               style={{ flex: 1 }}
               source={{ uri: targetUrl }} 
-              // 🌟 userAgent 속성을 아예 전달하지 않아 순정 iOS 기기 기본값 할당
+              // 🌟 [안전장치 복구] Shadow DOM을 무조건 open 상태로 만들어 파싱 가능하게 우회 주입
+              injectedJavaScriptBeforeContentLoaded={INJECTED_BEFORE_CONTENT}
               javaScriptEnabled={true}
               domStorageEnabled={true}
               sharedCookiesEnabled={clearCacheKey === 0}
@@ -645,7 +659,7 @@ export default function App() {
         </SafeAreaView>
       </Modal>
 
-      {/* 필터 모달 */}
+      {/* 필터 선택 모달 */}
       <Modal visible={showGenreModal} animationType="slide" presentationStyle="pageSheet">
         <SafeAreaView style={[styles.container, isDarkMode && styles.containerDark]}>
           <View style={[styles.modalHeader, isDarkMode && styles.modalHeaderDark]}>
@@ -674,7 +688,7 @@ export default function App() {
         </SafeAreaView>
       </Modal>
 
-      {/* 설정 모달 */}
+      {/* 환경설정 모달 */}
       <Modal visible={showSettingsModal} animationType="fade" transparent={true}>
         <View style={styles.modalOverlay}>
           <View style={[styles.settingsBox, isDarkMode && styles.settingsBoxDark]}>
