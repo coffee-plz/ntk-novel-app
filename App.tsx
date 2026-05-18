@@ -52,17 +52,7 @@ const FILTER_DATA = {
   ]
 };
 
-const INJECTED_BEFORE_CONTENT = `
-(function() {
-  const originalAttachShadow = Element.prototype.attachShadow;
-  Element.prototype.attachShadow = function(init) {
-    if (init && init.mode === 'closed') { init.mode = 'open'; }
-    return originalAttachShadow.call(this, init);
-  };
-})();
-true;
-`;
-
+// Shadow DOM 접근용 안전 스크립트 (무결성 검사에 안전)
 const EXTRACT_OPENED_SHADOW_JS = `
 (function() { 
   var checkCount = 0; 
@@ -174,7 +164,6 @@ export default function App() {
 
   const [baseDomain, setBaseDomain] = useState('https://sbxh1.com');
   const [targetUrl, setTargetUrl] = useState<string>('https://sbxh1.com'); 
-  const [webViewCustomUA, setWebViewCustomUA] = useState<string | undefined>(undefined);
   const [clearCacheKey, setClearCacheKey] = useState(0);
 
   const [step, setStep] = useState<'auth' | 'list' | 'loading' | 'episodes' | 'reader'>('auth');
@@ -214,12 +203,7 @@ export default function App() {
   const isSliderMoving = useRef(false); 
   const [readerFontSize, setReaderFontSize] = useState(17);
 
-  // 🌟 고정식 iOS 모바일 순정 사파리 유저에이전트 지정
-  useEffect(() => {
-    if (Platform.OS === 'ios') {
-      setWebViewCustomUA("Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1");
-    }
-  }, []);
+  // ❌ 무한 루프를 유발하는 webViewCustomUA 전역 관리 및 설정 부분 완전 삭제 (순정 UA 모드)
 
   const saveReadingPosition = async (yOffset: number) => {
     if (!selectedNovel || !selectedEpisode) return;
@@ -401,7 +385,6 @@ export default function App() {
     } catch (e) { console.log(e); }
   };
 
-  // 🌟 초강력 초정밀 감지 필터로 업그레이드된 내비게이션 관리자
   const onNavigationStateChange = (navState: any) => {
     const hasCloudflareTitle = 
       navState.title?.includes('Just a moment') || 
@@ -472,7 +455,6 @@ export default function App() {
     }
   };
 
-  // 🌟 비상 수동 해제 버튼 트리거 함수
   const triggerManualBypass = () => {
     setTargetUrl(`${baseDomain}?manual_auth=${Date.now()}`);
     setShowChallenge(true);
@@ -490,7 +472,6 @@ export default function App() {
     <SafeAreaView style={[styles.container, isDarkMode && styles.containerDark]}>
       <StatusBar style={isDarkMode ? "light" : "dark"} />
 
-      {/* 📱 1. 메인 본진 레이아웃 */}
       <View style={{ flex: 1 }}>
         <View style={[styles.header, isDarkMode && styles.headerDark]}>
           {step !== 'list' && (
@@ -510,7 +491,6 @@ export default function App() {
           <View style={styles.center}>
             <ActivityIndicator size="large" color="#007AFF" />
             <Text style={[styles.infoText, isDarkMode && styles.textDark]}>서버 우회 동기화 확인 중...</Text>
-            {/* 인증 확인 단계에서도 안 풀리면 수동으로 켤 수 있도록 배치 */}
             <TouchableOpacity style={styles.emergencyRowBtn} onPress={triggerManualBypass}>
               <Text style={styles.emergencyRowBtnText}>🔑 강제 수동 우회 창 열기</Text>
             </TouchableOpacity>
@@ -533,7 +513,6 @@ export default function App() {
               <TouchableOpacity style={styles.filterTrigger} onPress={() => setShowGenreModal(true)}><Text style={{color:'#fff'}}>필터</Text></TouchableOpacity>
             </View>
 
-            {/* 🚨 타치요미식 수동 비상 차단 우회 버튼 (검색 영역 바로 밑 배치) */}
             <TouchableOpacity style={styles.emergencyRowBtn} onPress={triggerManualBypass}>
               <Text style={styles.emergencyRowBtnText}>⚠️ 데이터가 안 나오나요? Cloudflare 수동 인증하기</Text>
             </TouchableOpacity>
@@ -633,7 +612,6 @@ export default function App() {
         )}
       </View>
 
-      {/* 🚀 2. [타치요미 모드] 하단 슬라이드 업 풀 스크린 인증 웹뷰 팝업 */}
       <Modal visible={showChallenge} animationType="slide" presentationStyle="overFullScreen">
         <SafeAreaView style={styles.tachiyomiContainer}>
           <View style={styles.tachiyomiHeader}>
@@ -652,7 +630,7 @@ export default function App() {
               ref={webviewRef}
               style={{ flex: 1 }}
               source={{ uri: targetUrl }} 
-              userAgent={webViewCustomUA}
+              // 🌟 userAgent 속성을 아예 전달하지 않아 순정 iOS 기기 기본값 할당
               javaScriptEnabled={true}
               domStorageEnabled={true}
               sharedCookiesEnabled={clearCacheKey === 0}
@@ -662,13 +640,12 @@ export default function App() {
               originWhitelist={['*']}
               onNavigationStateChange={onNavigationStateChange}
               onMessage={onMessage}
-              injectedJavaScriptBeforeContentLoaded={INJECTED_BEFORE_CONTENT}
             />
           </View>
         </SafeAreaView>
       </Modal>
 
-      {/* 필터 선택 장르 모달 */}
+      {/* 필터 모달 */}
       <Modal visible={showGenreModal} animationType="slide" presentationStyle="pageSheet">
         <SafeAreaView style={[styles.container, isDarkMode && styles.containerDark]}>
           <View style={[styles.modalHeader, isDarkMode && styles.modalHeaderDark]}>
@@ -697,7 +674,7 @@ export default function App() {
         </SafeAreaView>
       </Modal>
 
-      {/* 환경설정 모달 */}
+      {/* 설정 모달 */}
       <Modal visible={showSettingsModal} animationType="fade" transparent={true}>
         <View style={styles.modalOverlay}>
           <View style={[styles.settingsBox, isDarkMode && styles.settingsBoxDark]}>
@@ -732,11 +709,8 @@ const styles = StyleSheet.create({
   searchBtn: { backgroundColor: '#007AFF', paddingHorizontal: 14, height: 38, justifyContent: 'center', borderRadius: 8, marginLeft: 6 },
   clearSearch: { marginRight: 8 },
   filterTrigger: { backgroundColor: '#34c759', paddingHorizontal: 12, height: 38, justifyContent: 'center', borderRadius: 8, marginLeft: 6 },
-  
-  // 🌟 가로 한 줄형 수동 비상벨 우회 버튼 디자인
   emergencyRowBtn: { backgroundColor: '#ff9500', paddingVertical: 10, paddingHorizontal: 12, borderRadius: 8, marginHorizontal: 12, marginBottom: 12, alignItems: 'center' },
   emergencyRowBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 13, textAlign: 'center' },
-
   tabRow: { flexDirection: 'row', paddingHorizontal: 12, marginBottom: 8 },
   tab: { paddingVertical: 6, paddingHorizontal: 14, borderRadius: 16, backgroundColor: '#eee', marginRight: 8 },
   tabActive: { backgroundColor: '#007AFF' },
@@ -765,9 +739,6 @@ const styles = StyleSheet.create({
   fontIndicator: { fontSize: 13 },
   sliderRow: { flexDirection: 'row', alignItems: 'center' },
   progressText: { minWidth: 40, fontSize: 13, textAlign: 'center' },
-  webviewHidden: { width: 0, height: 0, opacity: 0, position: 'absolute' },
-  
-  // 🌟 타치요미식 하단 모달 웹뷰 브라우저 스타일 레이아웃
   tachiyomiContainer: { flex: 1, backgroundColor: '#1c1c1e' },
   tachiyomiHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, backgroundColor: '#2c2c2e', borderBottomWidth: 1, borderColor: '#3a3a3c' },
   tachiyomiTitle: { color: '#fff', fontSize: 15, fontWeight: 'bold' },
@@ -775,7 +746,6 @@ const styles = StyleSheet.create({
   tachiyomiDoneBtn: { backgroundColor: '#34c759', paddingVertical: 8, paddingHorizontal: 16, borderRadius: 6 },
   tachiyomiDoneBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 13 },
   tachiyomiWebviewWrapper: { flex: 1, backgroundColor: '#fff' },
-
   modalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 16, borderBottomWidth: 1, borderColor: '#eee' },
   modalHeaderDark: { backgroundColor: '#1e1e1e', borderColor: '#333' },
   modalCancel: { color: '#ff3b30', fontSize: 15 },
