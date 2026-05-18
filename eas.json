@@ -1,7 +1,6 @@
 {
   "cli": {
-    "version": ">= 18.13.0",
-    "appVersionSource": "remote"
+    "version": ">= 10.0.0"
   },
   "build": {
     "development": {
@@ -12,7 +11,9 @@
       "distribution": "internal"
     },
     "production": {
-      "autoIncrement": true
+      "ios": {
+        "simulator": false
+      }
     }
   },
   "submit": {

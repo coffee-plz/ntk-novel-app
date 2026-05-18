@@ -13,7 +13,19 @@
       "backgroundColor": "#ffffff"
     },
     "ios": {
-      "supportsTablet": true
+      "expo": {
+        "name": "NTK 소설 뷰어",
+        "slug": "ntk-novel-viewer",
+        "version": "1.0.0",
+        "ios": {
+          "supportsTablet": true,
+          "bundleIdentifier": "com.coffeeplz.ntkviewer"
+        }
+      },
+      "bundleIdentifier": "com.coffeeplz.ntknovelapp",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -31,6 +43,16 @@
       "eas": {
         "projectId": "a9392947-72c5-4d31-831a-7eae7f55d351"
       }
+    },
+    "owner": "coffee-plz",
+    "plugins": [
+      "expo-web-browser"
+    ],
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/a9392947-72c5-4d31-831a-7eae7f55d351"
     }
   }
 }
