@@ -185,7 +185,7 @@ true;
 
 export default function App() {
   // 💡 [삽입] Cloudflare 우회 및 UA 제어용 상태 변수들
-  const [targetUrl, setTargetUrl] = useState<string>('https://소설사이트주소.com'); // 기존에 쓰던 URL 상태가 있다면 그것으로 대체 가능
+  const [targetUrl, setTargetUrl] = useState<string>('https://sbxh1.com'); // 기존에 쓰던 URL 상태가 있다면 그것으로 대체 가능
   const [webViewCustomUA, setWebViewCustomUA] = useState<string | undefined>(undefined);
 
   // 💡 [삽입] 앱 켜질 때 기본 iOS UA 세팅
