@@ -52,7 +52,6 @@ const FILTER_DATA = {
   ]
 };
 
-// 🌟 [요청 반영] Shadow DOM 강제 오픈 변조 유저스크립트 완벽 복구
 const INJECTED_BEFORE_CONTENT = `
   (function() {
     if (Element.prototype.attachShadow && !Element.prototype.__attachShadow) {
@@ -175,8 +174,8 @@ export default function App() {
   const webviewRef = useRef<WebView>(null);
   const readerScrollRef = useRef<ScrollView>(null);
 
-  const [baseDomain, setBaseDomain] = useState('https://sbxh1.com');
-  const [targetUrl, setTargetUrl] = useState<string>('https://sbxh1.com'); 
+  const [baseDomain, setBaseDomain] = useState('https://sbxh2.com');
+  const [targetUrl, setTargetUrl] = useState<string>('https://sbxh2.com'); 
   const [clearCacheKey, setClearCacheKey] = useState(0);
 
   const [step, setStep] = useState<'auth' | 'list' | 'loading' | 'episodes' | 'reader'>('auth');
@@ -197,7 +196,7 @@ export default function App() {
   const [showGenreModal, setShowGenreModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [isDarkMode, setIsDarkMode] = useState(false);
-  const [inputDomain, setInputDomain] = useState('https://sbxh1.com');
+  const [inputDomain, setInputDomain] = useState('https://sbxh2.com');
 
   const [isMoreLoading, setIsMoreLoading] = useState(false);
   const [selectedNovel, setSelectedNovel] = useState<Novel | null>(null);
@@ -215,8 +214,6 @@ export default function App() {
   const [scrollProgress, setScrollProgress] = useState(0); 
   const isSliderMoving = useRef(false); 
   const [readerFontSize, setReaderFontSize] = useState(17);
-
-  // ❌ 무한 루프 유발 주범이었던 webViewCustomUA(임의 지정 고정 UA) 설정 로직 영구 삭제
 
   const saveReadingPosition = async (yOffset: number) => {
     if (!selectedNovel || !selectedEpisode) return;
@@ -643,7 +640,6 @@ export default function App() {
               ref={webviewRef}
               style={{ flex: 1 }}
               source={{ uri: targetUrl }} 
-              // 🌟 [안전장치 복구] Shadow DOM을 무조건 open 상태로 만들어 파싱 가능하게 우회 주입
               injectedJavaScriptBeforeContentLoaded={INJECTED_BEFORE_CONTENT}
               javaScriptEnabled={true}
               domStorageEnabled={true}
