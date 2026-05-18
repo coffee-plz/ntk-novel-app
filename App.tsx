@@ -195,14 +195,16 @@ export default function App() {
     }
   }, []);
 
-  // 💡 [삽입] 시스템 인앱 브라우저를 띄워 쿠키를 가로채는 핵심 함수
+  // 🌟 핵심 구동: Cloudflare 챌린지가 떴을 때 사파리 순정을 호출해 세션을 뚫는 비상구 함수
   const handleCloudflareBypass = async () => {
     try {
-      await WebBrowser.openBrowserAsync('https://소설사이트주소.com', {
+      await WebBrowser.openBrowserAsync(baseDomain, {
         dismissButtonStyle: 'close',
+        presentationStyle: WebBrowser.WebBrowserPresentationStyle.FULL_SCREEN
       });
-      // 사파리 창을 닫고 돌아오면 웹뷰 주소 뒤에 타임스탬프를 붙여 강제 새로고침 (쿠키 동기화 유도)
-      setTargetUrl(`https://소설사이트주소.com?auth_refresh=${Date.now()}`);
+      // 사파리를 성공적으로 닫고 돌아오면 웹뷰를 타임스탬프로 새로고침하여 가로챈 쿠키 적용
+      fetchedRef.current = false;
+      setTargetUrl(`${baseDomain}?auth_refresh=${Date.now()}`);
     } catch (error) {
       console.error("인앱 브라우저 오픈 실패:", error);
     }
