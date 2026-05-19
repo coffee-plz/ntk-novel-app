@@ -140,11 +140,13 @@ const makeFetchNovelsJS = (
   genreStates: Record<string, FilterState>, 
   platformStates: Record<string, FilterState>, 
   tagStates: Record<string, FilterState>, 
-  search: string = ''
+  search: string = '',
+  sort: string = ''
 ) => {
   const filterParams = buildFilterParams(genreStates, platformStates, tagStates)
   const searchParam = search ? `&q=${encodeURIComponent(search)}` : ''
-  const url = `/api/novel-list?status=${status}${filterParams}${searchParam}&page=${page}&pageSize=20&withTotal=1`
+  const sortParam = sort ? `&sort=${sort}` : ''
+  const url = `/api/novel-list?status=${status}${filterParams}${searchParam}${sortParam}&page=${page}&pageSize=20&withTotal=1`
   return `
   (function() {
     fetch('${url}', { headers: { 'Accept': 'application/json' } })
@@ -202,6 +204,7 @@ export default function App() {
   const [page, setPage] = useState(1)
   const [hasMore, setHasMore] = useState(true)
   const [novelStatus, setNovelStatus] = useState('favorites') 
+  const [novelSort, setNovelSort] = useState('')  // '' = 최신순, 'views' = 조회순, 'hot' = 북마크순
   
   const [genreStates, setGenreStates] = useState<Record<string, FilterState>>({})
   const [platformStates, setPlatformStates] = useState<Record<string, FilterState>>({})
@@ -226,6 +229,7 @@ export default function App() {
   const [selectedEpisode, setSelectedEpisode] = useState<Episode | null>(null)
   const [readerText, setReaderText] = useState('')
   const [readHistory, setReadHistory] = useState<Record<string, Episode>>({})
+  const [readEpisodes, setReadEpisodes] = useState<Record<string, boolean>>({})  // 읽은 에피소드 id 목록
   const [favorites, setFavorites] = useState<Novel[]>([])
 
   const fetchedRef = useRef(false)
@@ -297,6 +301,9 @@ export default function App() {
         const savedHistory = await AsyncStorage.getItem('novelReadHistory')
         if (savedHistory) setReadHistory(JSON.parse(savedHistory))
 
+        const savedReadEpisodes = await AsyncStorage.getItem('novelReadEpisodes')
+        if (savedReadEpisodes) setReadEpisodes(JSON.parse(savedReadEpisodes))
+
         const savedDarkMode = await AsyncStorage.getItem('isDarkMode')
         if (savedDarkMode) setIsDarkMode(JSON.parse(savedDarkMode))
 
@@ -328,7 +335,8 @@ export default function App() {
     gStates: Record<string, FilterState>, 
     pStates: Record<string, FilterState>, 
     tStates: Record<string, FilterState>, 
-    search: string
+    search: string,
+    sort: string = novelSort
   ) => {
     if (status === 'favorites') {
       setStep('list')
@@ -338,13 +346,21 @@ export default function App() {
     setPage(1)
     setHasMore(true)
     setStep('loading')
-    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, status, gStates, pStates, tStates, search))
+    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, status, gStates, pStates, tStates, search, sort))
   }
 
   const switchStatus = (status: string) => {
     if (status === novelStatus) return
     setNovelStatus(status)
-    reloadNovels(status, genreStates, platformStates, tagStates, appliedSearchQuery)
+    reloadNovels(status, genreStates, platformStates, tagStates, appliedSearchQuery, novelSort)
+  }
+
+  const switchSort = (sort: string) => {
+    if (sort === novelSort) return
+    setNovelSort(sort)
+    const targetStatus = novelStatus === 'favorites' ? 'ongoing-or-hiatus' : novelStatus
+    if (novelStatus === 'favorites') setNovelStatus(targetStatus)
+    reloadNovels(targetStatus, genreStates, platformStates, tagStates, appliedSearchQuery, sort)
   }
 
   const toggleFavorite = async (novel: Novel) => {
@@ -367,13 +383,13 @@ export default function App() {
     const targetStatus = novelStatus === 'favorites' ? 'ongoing-or-hiatus' : novelStatus
     setNovelStatus(targetStatus)
     setAppliedSearchQuery(searchQuery)
-    reloadNovels(targetStatus, genreStates, platformStates, tagStates, searchQuery)
+    reloadNovels(targetStatus, genreStates, platformStates, tagStates, searchQuery, novelSort)
   }
 
   const clearSearch = () => {
     setSearchQuery('')
     setAppliedSearchQuery('')
-    reloadNovels(novelStatus, genreStates, platformStates, tagStates, '')
+    reloadNovels(novelStatus, genreStates, platformStates, tagStates, '', novelSort)
   }
 
   const toggleFilterItem = (tab: 'genres' | 'platforms' | 'tags', value: string) => {
@@ -391,7 +407,7 @@ export default function App() {
     setShowGenreModal(false)
     const targetStatus = novelStatus === 'favorites' ? 'ongoing-or-hiatus' : novelStatus
     setNovelStatus(targetStatus)
-    reloadNovels(targetStatus, genreStates, platformStates, tagStates, appliedSearchQuery)
+    reloadNovels(targetStatus, genreStates, platformStates, tagStates, appliedSearchQuery, novelSort)
   }
 
   const clearAllFilters = () => {
@@ -410,7 +426,7 @@ export default function App() {
     const nextGenres = tab === 'genres' ? newStates : genreStates
     const nextPlatforms = tab === 'platforms' ? newStates : platformStates
     const nextTags = tab === 'tags' ? newStates : tagStates
-    reloadNovels(novelStatus, nextGenres, nextPlatforms, nextTags, appliedSearchQuery)
+    reloadNovels(novelStatus, nextGenres, nextPlatforms, nextTags, appliedSearchQuery, novelSort)
   }
 
   const saveReadHistory = async (novelId: string, episode: Episode) => {
@@ -418,6 +434,10 @@ export default function App() {
       const newHistory = { ...readHistory, [novelId]: episode }
       setReadHistory(newHistory)
       await AsyncStorage.setItem('novelReadHistory', JSON.stringify(newHistory))
+
+      const newReadEpisodes = { ...readEpisodes, [episode.id]: true }
+      setReadEpisodes(newReadEpisodes)
+      await AsyncStorage.setItem('novelReadEpisodes', JSON.stringify(newReadEpisodes))
     } catch (e) { console.log(e) }
   }
 
@@ -539,7 +559,7 @@ export default function App() {
   const loadMoreNovels = () => {
     if (novelStatus === 'favorites' || isMoreLoading || !hasMore || step !== 'list') return
     setIsMoreLoading(true)
-    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(page + 1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery))
+    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(page + 1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery, novelSort))
   }
 
   const fetchEpisodes = (novel: Novel) => {
@@ -934,16 +954,23 @@ export default function App() {
                   </TouchableOpacity>
                 )}
               </View>
-              {episodes.map((item) => (
-                <TouchableOpacity key={item.id} style={[styles.card, isDarkMode && styles.borderDark]} onPress={() => openReader(item)}>
-                  <Text style={[styles.novelTitle, isDarkMode && styles.textDark, readHistory[selectedNovel.id]?.id === item.id && styles.readNovelTitle]}>
-                    {item.num} {item.title}
-                  </Text>
-                  <TouchableOpacity>
-                    <Text style={[styles.novelAuthor, isDarkMode && styles.textDarkGrey]}>{item.date}</Text>
+              {episodes.map((item) => {
+                const isRead = readEpisodes[item.id]
+                const isLastRead = readHistory[selectedNovel.id]?.id === item.id
+                return (
+                  <TouchableOpacity key={item.id} style={[styles.card, isDarkMode && styles.borderDark]} onPress={() => openReader(item)}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      {isRead && <Text style={styles.readDot}>●</Text>}
+                      <Text style={[styles.novelTitle, isDarkMode && styles.textDark, isLastRead && styles.readNovelTitle, { flex: 1 }]}>
+                        {item.num} {item.title}
+                      </Text>
+                    </View>
+                    <TouchableOpacity>
+                      <Text style={[styles.novelAuthor, isDarkMode && styles.textDarkGrey]}>{item.date}</Text>
+                    </TouchableOpacity>
                   </TouchableOpacity>
-                </TouchableOpacity>
-              ))}
+                )
+              })}
             </ScrollView>
           </View>
         )}
@@ -979,6 +1006,26 @@ export default function App() {
                 </TouchableOpacity>
               </View>
             </View>
+
+            {novelStatus !== 'favorites' && (
+              <View style={[styles.sortBarRow, isDarkMode && styles.sortBarRowDark]}>
+                {[
+                  { label: '최신순', value: '' },
+                  { label: '조회순', value: 'views' },
+                  { label: '북마크순', value: 'hot' },
+                ].map(s => (
+                  <TouchableOpacity
+                    key={s.value}
+                    style={[styles.sortBtn, novelSort === s.value && styles.sortBtnActive, isDarkMode && novelSort !== s.value && styles.btnDarkGrey]}
+                    onPress={() => switchSort(s.value)}
+                  >
+                    <Text style={[styles.sortBtnText, novelSort === s.value && styles.sortBtnTextActive, isDarkMode && novelSort !== s.value && styles.textDark]}>
+                      {s.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
 
             <View style={styles.searchContainer}>
               <TextInput
@@ -1219,4 +1266,11 @@ const styles = StyleSheet.create({
   authPanelCloseBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 13 },
   loadingBackBtn: { marginTop: 24, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: '#f0f0f0', borderRadius: 20 },
   loadingBackBtnText: { fontSize: 14, fontWeight: '600', color: '#333' },
+  sortBarRow: { flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 6, gap: 8, backgroundColor: '#fff' },
+  sortBarRowDark: { backgroundColor: '#121212' },
+  sortBtn: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 16, backgroundColor: '#f0f0f0' },
+  sortBtnActive: { backgroundColor: '#007AFF' },
+  sortBtnText: { fontSize: 12, fontWeight: '600', color: '#555' },
+  sortBtnTextActive: { color: '#fff' },
+  readDot: { fontSize: 8, color: '#007AFF', marginTop: 2 },
 })
