@@ -1255,6 +1255,14 @@ const styles = StyleSheet.create({
   fontSizeBtnText: { fontSize: 13, fontWeight: 'bold', color: '#333' },
   fontSizeDisplay: { fontSize: 14, fontWeight: 'bold', minWidth: 20, textAlign: 'center', color: '#333' },
 
+  sortBarRow: { flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 6, gap: 8, backgroundColor: '#fff' },
+  sortBarRowDark: { backgroundColor: '#121212' },
+  sortBtn: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 16, backgroundColor: '#f0f0f0' },
+  sortBtnActive: { backgroundColor: '#007AFF' },
+  sortBtnText: { fontSize: 12, fontWeight: '600', color: '#555' },
+  sortBtnTextActive: { color: '#fff' },
+  readDot: { fontSize: 8, color: '#007AFF', marginTop: 2 },
+
   // 클라우드플레어 인증용 슬라이드업 패널
   authPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, height: height * 0.88, backgroundColor: '#fff', borderTopLeftRadius: 20, borderTopRightRadius: 20, shadowColor: '#000', shadowOffset: { width: 0, height: -3 }, shadowOpacity: 0.15, shadowRadius: 8, elevation: 20, zIndex: 999, overflow: 'hidden' },
   authPanelDark: { backgroundColor: '#1a1a1a' },
@@ -1266,11 +1274,4 @@ const styles = StyleSheet.create({
   authPanelCloseBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 13 },
   loadingBackBtn: { marginTop: 24, paddingHorizontal: 20, paddingVertical: 10, backgroundColor: '#f0f0f0', borderRadius: 20 },
   loadingBackBtnText: { fontSize: 14, fontWeight: '600', color: '#333' },
-  sortBarRow: { flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 6, gap: 8, backgroundColor: '#fff' },
-  sortBarRowDark: { backgroundColor: '#121212' },
-  sortBtn: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 16, backgroundColor: '#f0f0f0' },
-  sortBtnActive: { backgroundColor: '#007AFF' },
-  sortBtnText: { fontSize: 12, fontWeight: '600', color: '#555' },
-  sortBtnTextActive: { color: '#fff' },
-  readDot: { fontSize: 8, color: '#007AFF', marginTop: 2 },
 })
