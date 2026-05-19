@@ -222,6 +222,7 @@ export default function App() {
  
   const fetchedRef = useRef(false)
   const [clearCacheKey, setClearCacheKey] = useState(0)
+  const readerUrlRef = useRef<string>('')  // 본문 URL 저장용 (재마운트 시 source로 사용)
  
   const [showReaderUI, setShowReaderUI] = useState(true)
   const [contentHeight, setContentHeight] = useState(0)
@@ -542,8 +543,10 @@ export default function App() {
     setReaderText('')
     setShowReaderUI(true)
     
-    const targetUrl = episode.href.startsWith('http') ? episode.href : `${baseDomain}${episode.href}`
-    webviewRef.current?.injectJavaScript(`window.location.href = "${targetUrl}";`)
+    const url = episode.href.startsWith('http') ? episode.href : `${baseDomain}${episode.href}`
+    readerUrlRef.current = url
+    // shadow DOM 인터셉터가 페이지 로드 전에 실행되도록 WebView를 재마운트
+    setClearCacheKey(prev => prev + 1)
   }
  
   const handleScrollEvent = (event: any) => {
@@ -614,7 +617,7 @@ export default function App() {
         <WebView
           key={clearCacheKey}
           ref={webviewRef}
-          source={{ uri: `${baseDomain}/novel` }}
+          source={{ uri: readerUrlRef.current && step === 'loading' ? readerUrlRef.current : `${baseDomain}/novel` }}
           style={{ flex: 1 }}
           javaScriptEnabled={true}
           domStorageEnabled={true}
@@ -625,6 +628,9 @@ export default function App() {
           userAgent={webViewCustomUA}
           onNavigationStateChange={onNavigationStateChange}
           onMessage={onMessage}
+          injectedJavaScriptBeforeContentLoaded={
+            readerUrlRef.current && step === 'loading' ? INJECTED_BEFORE_CONTENT : undefined
+          }
         />
       </Animated.View>
  
