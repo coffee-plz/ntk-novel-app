@@ -1,17 +1,17 @@
 import { StatusBar } from 'expo-status-bar'
-import { StyleSheet, View, Text, FlatList, TouchableOpacity, ActivityIndicator, ScrollView, SafeAreaView, Modal, TextInput, Alert, Dimensions, Linking, AppState, AppStateStatus } from 'react-native'
+import { StyleSheet, View, Text, FlatList, TouchableOpacity, ActivityIndicator, ScrollView, SafeAreaView, Modal, TextInput, Alert, Dimensions, Animated } from 'react-native'
 import { WebView } from 'react-native-webview'
 import { useRef, useState, useEffect } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import Slider from '@react-native-community/slider'
-
+ 
 const { width, height } = Dimensions.get('window');
-
+ 
 interface Novel { id: string; title: string; author: string; status: string; episodeCount: number; genre: string; thumbnailUrl: string; }
 interface Episode { id: string; num: string; title: string; date: string; href: string; }
 interface NovelDetail { description: string; tags: string; thumbnail: string; }
 type FilterState = 'none' | 'include' | 'exclude'
-
+ 
 const FILTER_DATA = {
   genres: [
     { label: '판타지', value: 'fantasy' }, { label: '무협', value: 'wuxia' }, { label: '현대', value: 'modern' },
@@ -53,7 +53,7 @@ const FILTER_DATA = {
     { label: '버튜버', value: '버튜버' }, { label: '이종족', value: '이종족' }
   ]
 }
-
+ 
 const INJECTED_BEFORE_CONTENT = `
 (function() {
   const originalAttachShadow = Element.prototype.attachShadow;
@@ -64,7 +64,7 @@ const INJECTED_BEFORE_CONTENT = `
 })();
 true;
 `
-
+ 
 const EXTRACT_OPENED_SHADOW_JS = `
 (function() { 
   var checkCount = 0; 
@@ -100,7 +100,7 @@ const EXTRACT_OPENED_SHADOW_JS = `
 })(); 
 true;
 `
-
+ 
 const buildFilterParams = (
   genreStates: Record<string, FilterState>,
   platformStates: Record<string, FilterState>,
@@ -114,18 +114,18 @@ const buildFilterParams = (
     })
     return parts.length > 0 ? encodeURIComponent(parts.join(',')) : ''
   }
-
+ 
   const gParam = formatLayer(genreStates)
   const pParam = formatLayer(platformStates)
   const tParam = formatLayer(tagStates)
-
+ 
   let queryStr = ''
   if (gParam) queryStr += `&g=${gParam}`
   if (pParam) queryStr += `&p=${pParam}`
   if (tParam) queryStr += `&t=${tParam}`
   return queryStr
 }
-
+ 
 const makeFetchNovelsJS = (
   page: number, 
   status: string, 
@@ -151,7 +151,7 @@ const makeFetchNovelsJS = (
   true;
   `
 }
-
+ 
 const makeFetchEpisodesJS = (novelId: string) => `
 (function() {
   fetch('/novel/${novelId}')
@@ -182,11 +182,11 @@ const makeFetchEpisodesJS = (novelId: string) => `
 })();
 true;
 `
-
+ 
 export default function App() {
   const webviewRef = useRef<WebView>(null)
   const readerScrollRef = useRef<ScrollView>(null)
-
+ 
   // 💡 수동 사파리 터치를 위해 'auth' 상태를 첫 관문으로 유지합니다.
   const [step, setStep] = useState<'auth' | 'list' | 'loading' | 'episodes' | 'reader'>('auth')
   const [showChallenge, setShowChallenge] = useState(false)
@@ -200,17 +200,17 @@ export default function App() {
   const [tagStates, setTagStates] = useState<Record<string, FilterState>>({})
   
   const [filterModalTab, setFilterModalTab] = useState<'genres' | 'platforms' | 'tags'>('genres')
-
+ 
   const [searchQuery, setSearchQuery] = useState('')
   const [appliedSearchQuery, setAppliedSearchQuery] = useState('')
-
+ 
   const [showGenreModal, setShowGenreModal] = useState(false)
   const [showSettingsModal, setShowSettingsModal] = useState(false)
   const [isDarkMode, setIsDarkMode] = useState(false)
   
   const [baseDomain, setBaseDomain] = useState('https://sbxh1.com')
   const [inputDomain, setInputDomain] = useState('https://sbxh1.com')
-
+ 
   const [isMoreLoading, setIsMoreLoading] = useState(false)
   const [selectedNovel, setSelectedNovel] = useState<Novel | null>(null)
   const [episodes, setEpisodes] = useState<Episode[]>([])
@@ -219,93 +219,41 @@ export default function App() {
   const [readerText, setReaderText] = useState('')
   const [readHistory, setReadHistory] = useState<Record<string, Episode>>({})
   const [favorites, setFavorites] = useState<Novel[]>([])
-
+ 
   const fetchedRef = useRef(false)
   const [clearCacheKey, setClearCacheKey] = useState(0)
-
+ 
   const [showReaderUI, setShowReaderUI] = useState(true)
   const [contentHeight, setContentHeight] = useState(0)
   const [scrollViewHeight, setScrollViewHeight] = useState(0)
   const [scrollProgress, setScrollProgress] = useState(0) 
   const isSliderMoving = useRef(false) 
-
+ 
   const [readerFontSize, setReaderFontSize] = useState(17)
-
-  // 💡 [추가] 외부 사파리로 이동 후 앱 복귀 감지를 위한 AppState 레퍼런스 및 동기화 상태값
-  const appStateRef = useRef<AppStateStatus>(AppState.currentState)
-  const [isSyncing, setIsSyncing] = useState<boolean>(false)
-  const [targetUrl, setTargetUrl] = useState<string>('')
-  const [webViewCustomUA, setWebViewCustomUA] = useState<string>('')
-
-  // 💡 [추가] 타겟 주소 결합 동적 관리
+ 
+  // 웹뷰 인증 패널 슬라이드 애니메이션
+  const authPanelAnim = useRef(new Animated.Value(height)).current
+  const [webViewCustomUA] = useState(
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Mobile/15E148 Safari/604.1"
+  )
+ 
+  // 인증 패널 슬라이드업/다운 애니메이션
   useEffect(() => {
-    if (baseDomain) {
-      setTargetUrl(`${baseDomain}/novel`)
+    if (step === 'auth') {
+      Animated.spring(authPanelAnim, {
+        toValue: 0,
+        useNativeDriver: true,
+        bounciness: 4,
+      }).start()
+    } else {
+      Animated.timing(authPanelAnim, {
+        toValue: height,
+        duration: 280,
+        useNativeDriver: true,
+      }).start()
     }
-  }, [baseDomain])
-
-  // 💡 [추가] Cloudflare에 걸리지 않도록 iOS 순정 사파리 18 버전 기반 무적의 위장 UA 주입
-  useEffect(() => {
-    const fallbackUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Mobile/15E148 Safari/604.1"
-    setWebViewCustomUA(fallbackUA)
-  }, [])
-
-  // 💡 [추가 핵심 엔진] 사파리 인증 유도 후 유저가 앱으로 다시 복귀하는 타이밍 리스닝
-  useEffect(() => {
-    const handleAppStateChange = (nextAppState: AppStateStatus) => {
-      if (
-        (appStateRef.current === 'inactive' || appStateRef.current === 'background') &&
-        nextAppState === 'active'
-      ) {
-        // 인증 전 상태이며 도메인이 잡혀있을 때 복귀했다면 즉시 쿠키 주입 동기화 실행
-        if (step === 'auth' && baseDomain) {
-          console.log("아이폰 순정 사파리로부터 앱 복귀를 감지하여 세션 상속을 시작합니다.");
-          triggerCookieSync();
-        }
-      }
-      appStateRef.current = nextAppState;
-    };
-
-    const subscription = AppState.addEventListener('change', handleAppStateChange);
-    return () => subscription.remove();
-  }, [baseDomain, step])
-
-  // 🔒 [추가] 무조건 유저가 직접 버튼을 터치해야만 진짜 외부 정품 사파리를 강제 팝업하는 핸들러
-  const handleOpenExternalSafari = async () => {
-    const startUrl = `${baseDomain}/novel`;
-    try {
-      const supported = await Linking.canOpenURL(startUrl);
-      if (supported) {
-        // 인앱 팝업이 아닌, 앱 자체를 이탈해 iOS 기본 사파리 브라우저 앱을 띄웁니다.
-        await Linking.openURL(startUrl);
-      } else {
-        Alert.alert("에러", "사파리 앱을 열 수 없는 도메인 형식입니다.");
-      }
-    } catch (error) {
-      console.error("외부 브라우저 기동 실패:", error);
-    }
-  };
-
-  // 🔒 [추가] 사파리 쿠키가 리액트 네이티브 웹뷰 내부 저장소로 흘러들어오게 마법을 부리는 리프레시 트리거
-  const triggerCookieSync = () => {
-    setIsSyncing(true);
-    
-    // 외부 브라우저가 승인받은 세션을 낚아채 정착시키기 위해 주소 뒤에 유니크 타임스탬프 쿼리 바인딩
-    setTargetUrl(`${baseDomain}/novel?cf_sync=${Date.now()}`);
-    
-    // 시스템 쿠키 공유 저장소에 동기화가 안전하게 완료될 수 있도록 0.6초간 버퍼 로딩 부여
-    setTimeout(() => {
-      setIsSyncing(false);
-      // 복귀했으므로 웹뷰 장막 뒤의 기존 리스트 스텝으로 전면 전환
-      if (novelStatus !== 'favorites') {
-        setStep('loading');
-        webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery));
-      } else {
-        setStep('list');
-      }
-    }, 600);
-  };
-
+  }, [step])
+ 
   const saveReadingPosition = async (yOffset: number) => {
     if (!selectedNovel || !selectedEpisode) return;
     const storageKey = `SAVED_POS_${selectedNovel.id}_${selectedEpisode.id}`;
@@ -313,7 +261,7 @@ export default function App() {
       await AsyncStorage.setItem(storageKey, String(yOffset));
     } catch (e) { console.log(e); }
   };
-
+ 
   const loadReadingPosition = async () => {
     if (!selectedNovel || !selectedEpisode) return;
     const storageKey = `SAVED_POS_${selectedNovel.id}_${selectedEpisode.id}`;
@@ -327,37 +275,37 @@ export default function App() {
       }
     } catch (e) { console.log(e); }
   };
-
+ 
   useEffect(() => {
     if (step === 'reader' && readerText) {
       loadReadingPosition();
     }
   }, [step, readerText]);
-
+ 
   useEffect(() => {
     (async () => {
       try {
         const savedHistory = await AsyncStorage.getItem('novelReadHistory')
         if (savedHistory) setReadHistory(JSON.parse(savedHistory))
-
+ 
         const savedDarkMode = await AsyncStorage.getItem('isDarkMode')
         if (savedDarkMode) setIsDarkMode(JSON.parse(savedDarkMode))
-
+ 
         const savedFontSize = await AsyncStorage.getItem('readerFontSize')
         if (savedFontSize) setReaderFontSize(Number(savedFontSize))
-
+ 
         const savedDomain = await AsyncStorage.getItem('baseDomain')
         if (savedDomain) {
           setBaseDomain(savedDomain)
           setInputDomain(savedDomain)
         }
-
+ 
         const savedFavorites = await AsyncStorage.getItem('novelFavorites')
         if (savedFavorites) setFavorites(JSON.parse(savedFavorites))
       } catch (e) { console.log(e) }
     })()
   }, [])
-
+ 
   const changeFontSize = async (amount: number) => {
     const nextSize = Math.max(12, Math.min(30, readerFontSize + amount))
     setReaderFontSize(nextSize)
@@ -365,7 +313,7 @@ export default function App() {
       await AsyncStorage.setItem('readerFontSize', String(nextSize))
     } catch (e) { console.log(e) }
   }
-
+ 
   const reloadNovels = (
     status: string, 
     gStates: Record<string, FilterState>, 
@@ -383,13 +331,13 @@ export default function App() {
     setStep('loading')
     webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, status, gStates, pStates, tStates, search))
   }
-
+ 
   const switchStatus = (status: string) => {
     if (status === novelStatus) return
     setNovelStatus(status)
     reloadNovels(status, genreStates, platformStates, tagStates, appliedSearchQuery)
   }
-
+ 
   const toggleFavorite = async (novel: Novel) => {
     try {
       const isFav = favorites.some(fav => fav.id === novel.id)
@@ -405,20 +353,20 @@ export default function App() {
       await AsyncStorage.setItem('novelFavorites', JSON.stringify(updatedFavorites))
     } catch (e) { console.log(e) }
   }
-
+ 
   const handleSearch = () => {
     const targetStatus = novelStatus === 'favorites' ? 'ongoing-or-hiatus' : novelStatus
     setNovelStatus(targetStatus)
     setAppliedSearchQuery(searchQuery)
     reloadNovels(targetStatus, genreStates, platformStates, tagStates, searchQuery)
   }
-
+ 
   const clearSearch = () => {
     setSearchQuery('')
     setAppliedSearchQuery('')
     reloadNovels(novelStatus, genreStates, platformStates, tagStates, '')
   }
-
+ 
   const toggleFilterItem = (tab: 'genres' | 'platforms' | 'tags', value: string) => {
     const setter = tab === 'genres' ? setGenreStates : tab === 'platforms' ? setPlatformStates : setTagStates
     setter(prev => {
@@ -429,20 +377,20 @@ export default function App() {
       return newStates
     })
   }
-
+ 
   const applyFilters = () => {
     setShowGenreModal(false)
     const targetStatus = novelStatus === 'favorites' ? 'ongoing-or-hiatus' : novelStatus
     setNovelStatus(targetStatus)
     reloadNovels(targetStatus, genreStates, platformStates, tagStates, appliedSearchQuery)
   }
-
+ 
   const clearAllFilters = () => {
     setGenreStates({})
     setPlatformStates({})
     setTagStates({})
   }
-
+ 
   const removeSingleFilter = (tab: 'genres' | 'platforms' | 'tags', value: string) => {
     const states = tab === 'genres' ? genreStates : tab === 'platforms' ? platformStates : tagStates
     const setter = tab === 'genres' ? setGenreStates : tab === 'platforms' ? setPlatformStates : setTagStates
@@ -455,7 +403,7 @@ export default function App() {
     const nextTags = tab === 'tags' ? newStates : tagStates
     reloadNovels(novelStatus, nextGenres, nextPlatforms, nextTags, appliedSearchQuery)
   }
-
+ 
   const saveReadHistory = async (novelId: string, episode: Episode) => {
     try {
       const newHistory = { ...readHistory, [novelId]: episode }
@@ -463,7 +411,7 @@ export default function App() {
       await AsyncStorage.setItem('novelReadHistory', JSON.stringify(newHistory))
     } catch (e) { console.log(e) }
   }
-
+ 
   const toggleDarkMode = async () => {
     try {
       const nextMode = !isDarkMode
@@ -471,7 +419,7 @@ export default function App() {
       await AsyncStorage.setItem('isDarkMode', JSON.stringify(nextMode))
     } catch (e) { console.log(e) }
   }
-
+ 
   const saveSettings = async () => {
     try {
       let formattedDomain = inputDomain.trim()
@@ -481,7 +429,7 @@ export default function App() {
       if (formattedDomain.endsWith('/')) {
         formattedDomain = formattedDomain.slice(0, -1)
       }
-
+ 
       if (formattedDomain !== baseDomain) {
         setBaseDomain(formattedDomain)
         setInputDomain(formattedDomain)
@@ -490,13 +438,13 @@ export default function App() {
         fetchedRef.current = false
         setStep('auth')
         setNovels([])
-        webviewRef.current?.reload()
+        setClearCacheKey(prev => prev + 1)
       }
-
+ 
       setShowSettingsModal(false)
     } catch (e) { console.log(e) }
   }
-
+ 
   const handleClearCacheAndCookie = () => {
     Alert.alert(
       "캐시 및 인증 정보 초기화",
@@ -521,7 +469,7 @@ export default function App() {
       ]
     )
   }
-
+ 
   const onMessage = (event: any) => {
     try {
       const msg = JSON.parse(event.nativeEvent.data)
@@ -529,7 +477,7 @@ export default function App() {
         const newNovels = msg.data.novels || []
         if (newNovels.length < 20) setHasMore(false)
         else setHasMore(true)
-
+ 
         if (msg.page === 1) setNovels(newNovels)
         else setNovels(prev => [...prev, ...newNovels])
         
@@ -551,7 +499,7 @@ export default function App() {
       }
     } catch (e) { console.log('파싱 에러', e) }
   }
-
+ 
   const onNavigationStateChange = (navState: any) => {
     const isChallenge = navState.title?.includes('Just a moment') || navState.url.includes('challenges.cloudflare.com') || (navState.loading && navState.title === '');
     setShowChallenge(isChallenge)
@@ -565,25 +513,25 @@ export default function App() {
         setStep('list')
       }
     }
-
+ 
     if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5) {
       webviewRef.current?.injectJavaScript(EXTRACT_OPENED_SHADOW_JS);
     }
   }
-
+ 
   const loadMoreNovels = () => {
     if (novelStatus === 'favorites' || isMoreLoading || !hasMore || step !== 'list') return
     setIsMoreLoading(true)
     webviewRef.current?.injectJavaScript(makeFetchNovelsJS(page + 1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery))
   }
-
+ 
   const fetchEpisodes = (novel: Novel) => {
     setSelectedNovel(novel)
     setStep('loading')
     setNovelDetail(null)
     webviewRef.current?.injectJavaScript(makeFetchEpisodesJS(novel.id))
   }
-
+ 
   const openReader = (episode: Episode) => {
     if (selectedNovel) saveReadHistory(selectedNovel.id, episode)
     setSelectedEpisode(episode)
@@ -594,7 +542,7 @@ export default function App() {
     const targetUrl = episode.href.startsWith('http') ? episode.href : `${baseDomain}${episode.href}`
     webviewRef.current?.injectJavaScript(`window.location.href = "${targetUrl}";`)
   }
-
+ 
   const handleScrollEvent = (event: any) => {
     if (isSliderMoving.current) return 
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
@@ -604,7 +552,7 @@ export default function App() {
       setScrollProgress(percentage)
     }
   }
-
+ 
   const handleSliderValueChange = (value: number) => {
     setScrollProgress(value)
     const maxScrollY = contentHeight - scrollViewHeight
@@ -613,7 +561,7 @@ export default function App() {
       readerScrollRef.current.scrollTo({ y: targetY, animated: false })
     }
   }
-
+ 
   const currentEpIndex = selectedEpisode ? episodes.findIndex(ep => ep.id === selectedEpisode.id) : -1
   const hasPrev = currentEpIndex < episodes.length - 1 && currentEpIndex !== -1
   const hasNext = currentEpIndex > 0
@@ -622,39 +570,48 @@ export default function App() {
   const activePlatformCount = Object.values(platformStates).filter(s => s !== 'none').length
   const activeTagCount = Object.values(tagStates).filter(s => s !== 'none').length
   const totalActiveFilterCount = activeGenreCount + activePlatformCount + activeTagCount
-
+ 
   const displayNovels = novelStatus === 'favorites' ? favorites : novels
-
+ 
   return (
     <SafeAreaView style={[styles.container, isDarkMode && styles.containerDark]}>
       <StatusBar style={isDarkMode ? "light" : "dark"} />
-
-      {/* 💡 백그라운드 웹뷰: 평소에는 숨김 처리되어 있다가, 사파리 우회 완료 복귀 후 또는 챌린지 뜰 때 세션 공유를 완벽하게 유지합니다. */}
-      <View style={(showChallenge || step !== 'auth') ? styles.webviewHidden : styles.webviewHidden}>
-        {/* 기존의 복잡한 노출 로직을 간소화하고 사파리 전용 UA와 쿠키 연동 옵션을 부여합니다. */}
-      </View>
-      
-      {/* 💡 실제 API 통신과 파싱을 물밑에서 받아먹을 순정 웹뷰 정의 코어 */}
-      <View style={styles.webviewHidden}>
+ 
+      {/* 클라우드플레어 인증용 슬라이드업 웹뷰 패널 */}
+      <Animated.View
+        style={[
+          styles.authPanel,
+          isDarkMode && styles.authPanelDark,
+          { transform: [{ translateY: authPanelAnim }] },
+        ]}
+        pointerEvents={step === 'auth' ? 'auto' : 'none'}
+      >
+        <View style={[styles.authPanelHandle, isDarkMode && styles.authPanelHandleDark]}>
+          <View style={styles.authPanelDot} />
+          <Text style={[styles.authPanelTitle, isDarkMode && styles.textDark]}>
+            🔐 보안 인증 — 완료되면 자동으로 이동합니다
+          </Text>
+        </View>
         <WebView
           key={clearCacheKey}
           ref={webviewRef}
-          source={{ uri: targetUrl || `${baseDomain}/novel` }}
-          style={styles.webview}
+          source={{ uri: `${baseDomain}/novel` }}
+          style={{ flex: 1 }}
           javaScriptEnabled={true}
           domStorageEnabled={true}
-          sharedCookiesEnabled={clearCacheKey === 0}
-          thirdPartyCookiesEnabled={clearCacheKey === 0}
-          incognito={clearCacheKey > 0}
-          cacheEnabled={clearCacheKey === 0}
+          sharedCookiesEnabled={true}
+          thirdPartyCookiesEnabled={true}
+          cacheEnabled={true}
           originWhitelist={['*']}
-          userAgent={webViewCustomUA || "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"}
+          userAgent={webViewCustomUA}
           onNavigationStateChange={onNavigationStateChange}
           onMessage={onMessage}
           injectedJavaScriptBeforeContentLoaded={INJECTED_BEFORE_CONTENT}
         />
-      </View>
-
+      </Animated.View>
+ 
+      {/* 인증 완료 후에도 WebView는 authPanel 안에 살아있어 API fetch가 계속 동작함 */}
+ 
       <Modal visible={showGenreModal} animationType="slide" presentationStyle="pageSheet">
         <SafeAreaView style={[styles.container, isDarkMode && styles.containerDark]}>
           <View style={[styles.modalHeader, isDarkMode && styles.modalHeaderDark]}>
@@ -666,7 +623,7 @@ export default function App() {
               <Text style={styles.modalApply}>적용</Text>
             </TouchableOpacity>
           </View>
-
+ 
           <View style={[styles.filterTabContainer, isDarkMode && styles.filterTabContainerDark]}>
             <TouchableOpacity 
               style={[styles.filterSubTab, filterModalTab === 'genres' && styles.filterSubTabActive]} 
@@ -693,7 +650,7 @@ export default function App() {
               </Text>
             </TouchableOpacity>
           </View>
-
+ 
           <TouchableOpacity style={[styles.clearBtn, isDarkMode && styles.btnDarkGrey]} onPress={clearAllFilters}>
             <Text style={[styles.clearBtnText, isDarkMode && styles.textDark]}>모든 필터 초기화 ({totalActiveFilterCount}개 선택됨)</Text>
           </TouchableOpacity>
@@ -727,7 +684,7 @@ export default function App() {
           </ScrollView>
         </SafeAreaView>
       </Modal>
-
+ 
       <Modal visible={showSettingsModal} animationType="fade" transparent={true}>
         <View style={styles.modalOverlay}>
           <View style={[styles.settingsBox, isDarkMode && styles.settingsBoxDark]}>
@@ -739,7 +696,7 @@ export default function App() {
                 <Text style={styles.toggleBtnText}>{isDarkMode ? 'ON' : 'OFF'}</Text>
               </TouchableOpacity>
             </View>
-
+ 
             <View style={styles.settingItemVertical}>
               <Text style={[styles.settingLabel, isDarkMode && styles.textDark]}>접속 도메인 변경</Text>
               <TextInput
@@ -752,14 +709,14 @@ export default function App() {
                 autoCorrect={false}
               />
             </View>
-
+ 
             <View style={[styles.settingItemVertical, { borderTopWidth: 1, borderTopColor: isDarkMode ? '#2c2c2c' : '#eee', paddingTop: 16 }]}>
               <Text style={[styles.settingLabel, isDarkMode && styles.textDark]}>클라우드플레어 디버깅</Text>
               <TouchableOpacity style={styles.clearCacheBtnAction} onPress={handleClearCacheAndCookie}>
                 <Text style={styles.clearCacheBtnText}>웹뷰 캐시 및 세션 쿠키 전체 초기화</Text>
               </TouchableOpacity>
             </View>
-
+ 
             <View style={styles.settingsActionRow}>
               <TouchableOpacity style={[styles.settingsCancelBtn, isDarkMode && styles.btnDarkGrey]} onPress={() => { setShowSettingsModal(false); setInputDomain(baseDomain); }}>
                 <Text style={[styles.settingsCancelText, isDarkMode && styles.textDark]}>취소</Text>
@@ -771,49 +728,15 @@ export default function App() {
           </View>
         </View>
       </Modal>
-
+ 
       <View style={{ flex: 1 }}>
-        {/* 🛠️ [조건 개편] 처음 진입 시 또는 외부 사파리에서 복귀하여 동기화 작업 중일 때 수동 터치 보드 가동 */}
-        {(step === 'auth' || isSyncing) ? (
-          <View style={styles.center}>
-            {isSyncing ? (
-              <View style={{ alignItems: 'center' }}>
-                <ActivityIndicator size="large" color="#FF9500" />
-                <Text style={[{ marginTop: 16, fontWeight: '600' }, isDarkMode && styles.textDark]}>
-                  사파리 보안 세션 가져오는 중...
-                </Text>
-              </View>
-            ) : (
-              <View style={[styles.authCard, isDarkMode && styles.settingsBoxDark]}>
-                <Text style={{ fontSize: 48, marginBottom: 12 }}>🧭</Text>
-                <Text style={[{ fontSize: 19, fontWeight: 'bold', marginBottom: 8 }, isDarkMode && styles.textDark]}>
-                  Cloudflare 보안 우회 인증
-                </Text>
-                <Text style={[{ fontSize: 13, textAlign: 'center', lineHeight: 19, marginBottom: 24, color: '#636366' }, isDarkMode && styles.textDarkGrey]}>
-                  안전한 소설 데이터 갱신을 위해{"\n"}진짜 아이폰 사파리 앱으로 이동하여 통과해 주세요.
-                </Text>
-                
-                <TouchableOpacity style={styles.safariTriggerBtn} onPress={handleOpenExternalSafari}>
-                  <Text style={{ color: '#ffffff', fontWeight: 'bold', fontSize: 15 }}>
-                    🧭 순정 사파리 앱 열기
-                  </Text>
-                </TouchableOpacity>
-                
-                <Text style={{ fontSize: 11, color: '#8e8e93', textAlign: 'center', marginTop: 12 }}>
-                  인증을 마친 후 다시 앱으로 돌아오시면 메인 화면이 시작됩니다.
-                </Text>
-              </View>
-            )}
-          </View>
-        ) : null}
-
         {step === 'loading' && (
           <View style={styles.center}>
             <ActivityIndicator size="large" color="#007AFF" />
             <Text style={[{ marginTop: 12 }, isDarkMode && styles.textDark]}>데이터 로딩 중...</Text>
           </View>
         )}
-
+ 
         {step === 'reader' && selectedEpisode && (
           <View style={{ flex: 1, position: 'relative' }}>
             <ScrollView 
@@ -835,7 +758,7 @@ export default function App() {
                 </Text>
               </TouchableOpacity>
             </ScrollView>
-
+ 
             {showReaderUI && (
               <View style={[styles.readerHeaderBar, isDarkMode && styles.readerHeaderBarDark]}>
                 <TouchableOpacity style={styles.backBtn} onPress={() => setStep('episodes')}>
@@ -846,7 +769,7 @@ export default function App() {
                 </Text>
               </View>
             )}
-
+ 
             {showReaderUI && (
               <View style={[styles.bottomControlPanel, isDarkMode && styles.bottomControlPanelDark]}>
                 <View style={[styles.fontSizeControlRow, isDarkMode && styles.fontSizeControlRowDark]}>
@@ -861,7 +784,7 @@ export default function App() {
                     </TouchableOpacity>
                   </View>
                 </View>
-
+ 
                 <View style={styles.sliderWrapper}>
                   <Text style={[styles.progressIndicatorText, isDarkMode && styles.textDark]}>
                     진행도: {scrollProgress}%
@@ -880,7 +803,7 @@ export default function App() {
                     onSlidingComplete={() => { isSliderMoving.current = false }}
                   />
                 </View>
-
+ 
                 <View style={styles.bottomNavRow}> 
                   <TouchableOpacity
                     style={[styles.navButton, !hasPrev && styles.disabledBtn, !hasPrev && isDarkMode && styles.disabledBtnDark]}
@@ -901,7 +824,7 @@ export default function App() {
             )}
           </View>
         )}
-
+ 
         {step === 'episodes' && selectedNovel && (
           <View style={{ flex: 1 }}>
             <View style={[
@@ -930,7 +853,7 @@ export default function App() {
               ]}>
                 {selectedNovel.title}
               </Text>
-
+ 
               <TouchableOpacity 
                 style={{ minWidth: 80, height: 48, justifyContent: 'center', alignItems: 'flex-end' }} 
                 onPress={() => toggleFavorite(selectedNovel)}
@@ -940,7 +863,7 @@ export default function App() {
                 </Text>
               </TouchableOpacity>
             </View>
-
+ 
             <ScrollView style={{ flex: 1 }}>
               <View style={[styles.detailHeader, isDarkMode && styles.detailHeaderDark]}>
                 <Text style={[styles.title, isDarkMode && styles.textDark]}>{selectedNovel.title}</Text>
@@ -975,7 +898,7 @@ export default function App() {
             </ScrollView>
           </View>
         )}
-
+ 
         {step === 'list' && (
           <View style={{ flex: 1 }}>
             <View style={styles.listHeaderRow}>
@@ -1007,7 +930,7 @@ export default function App() {
                 </TouchableOpacity>
               </View>
             </View>
-
+ 
             <View style={styles.searchContainer}>
               <TextInput
                 style={[styles.searchInput, isDarkMode && styles.searchInputDark]}
@@ -1030,7 +953,7 @@ export default function App() {
                 </TouchableOpacity>
               )}
             </View>
-
+ 
             <TouchableOpacity
               style={[styles.genreFilterBtn, isDarkMode && styles.btnDarkGrey, totalActiveFilterCount > 0 && styles.genreFilterBtnActive]}
               onPress={() => setShowGenreModal(true)}
@@ -1039,7 +962,7 @@ export default function App() {
                 🏷 {totalActiveFilterCount === 0 ? '고급 필터 (장르·플랫폼·태그)' : `${totalActiveFilterCount}개 필터 선택됨`}
               </Text>
             </TouchableOpacity>
-
+ 
             {totalActiveFilterCount > 0 && (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.selectedGenreRow}>
                 {Object.entries(genreStates).map(([value, state]) => {
@@ -1068,7 +991,7 @@ export default function App() {
                 })}
               </ScrollView>
             )}
-
+ 
             <FlatList
               data={displayNovels}
               keyExtractor={(item, index) => item.id + index}
@@ -1105,7 +1028,7 @@ export default function App() {
     </SafeAreaView>
   )
 }
-
+ 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#fff' },
   webview: { flex: 1 },
@@ -1164,7 +1087,7 @@ const styles = StyleSheet.create({
   
   readerContentFixed: { paddingHorizontal: 20, paddingTop: 80, paddingBottom: 190 }, 
   readerText: { color: '#222' }, 
-
+ 
   actionRow: { flexDirection: 'row', padding: 16, gap: 10 },
   actionButton: { flex: 1, backgroundColor: '#f0f0f0', paddingVertical: 12, borderRadius: 8, alignItems: 'center' },
   actionButtonText: { fontSize: 14, fontWeight: 'bold' },
@@ -1175,7 +1098,7 @@ const styles = StyleSheet.create({
   disabledBtn: { backgroundColor: '#f0f0f0' },
   disabledBtnText: { color: '#aaa' },
   settingsToggleBtn: { padding: 8, backgroundColor: '#f0f0f0', borderRadius: 50 },
-
+ 
   containerDark: { backgroundColor: '#121212' },
   textDark: { color: '#e0e0e0' },
   textDarkGrey: { color: '#888' },
@@ -1190,7 +1113,7 @@ const styles = StyleSheet.create({
   tabContainerDark: { backgroundColor: '#222' },
   tabActiveDark: { backgroundColor: '#333' },
   searchInputDark: { backgroundColor: '#222', color: '#fff' },
-
+ 
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', alignItems: 'center', padding: 20 },
   settingsBox: { width: '100%', maxWidth: 340, backgroundColor: '#fff', borderRadius: 12, padding: 20, shadowColor: '#000', shadowOffset: { width: 0, height: 2 }, shadowOpacity: 0.25, shadowRadius: 4, elevation: 5 },
   settingsBoxDark: { backgroundColor: '#1e1e1e' },
@@ -1210,7 +1133,7 @@ const styles = StyleSheet.create({
   settingsSaveText: { fontSize: 14, fontWeight: '600', color: '#fff' },
   clearCacheBtnAction: { width: '100%', paddingVertical: 12, backgroundColor: '#FF9500', borderRadius: 8, alignItems: 'center' },
   clearCacheBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 14 },
-
+ 
   readerHeaderBar: { position: 'absolute', top: 0, left: 0, right: 0, height: 60, backgroundColor: '#ffffff', flexDirection: 'row', alignItems: 'center', borderBottomWidth: 1, borderBottomColor: '#eee', zIndex: 10, paddingHorizontal: 4 },
   readerHeaderBarDark: { backgroundColor: '#1a1a1a', borderBottomColor: '#2c2c2c' },
   readerHeaderTitle: { fontSize: 14, fontWeight: '600', flex: 1, marginRight: 16, textAlign: 'right', color: '#333' },
@@ -1220,14 +1143,14 @@ const styles = StyleSheet.create({
   progressIndicatorText: { fontSize: 12, fontWeight: '600', color: '#666', marginBottom: 4 },
   readerSlider: { width: '100%', height: 40 },
   bottomNavRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 30, marginTop: 4 },
-
+ 
   filterTabContainer: { flexDirection: 'row', backgroundColor: '#f0f0f0', marginHorizontal: 16, marginTop: 10, borderRadius: 8, padding: 3 },
   filterTabContainerDark: { backgroundColor: '#222' },
   filterSubTab: { flex: 1, alignItems: 'center', paddingVertical: 10, borderRadius: 6 },
   filterSubTabActive: { backgroundColor: '#007AFF' },
   filterSubTabText: { fontSize: 13, fontWeight: 'bold', color: '#666' },
   filterSubTabTextActive: { color: '#fff' },
-
+ 
   fontSizeControlRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 24, paddingTop: 12, paddingBottom: 4, borderBottomWidth: 1, borderBottomColor: '#f5f5f5' },
   fontSizeControlRowDark: { borderBottomWidth: 0 },
   fontSizeLabel: { fontSize: 13, fontWeight: '600', color: '#555' },
@@ -1235,8 +1158,12 @@ const styles = StyleSheet.create({
   fontSizeBtn: { paddingHorizontal: 14, paddingVertical: 6, backgroundColor: '#f0f0f0', borderRadius: 6 },
   fontSizeBtnText: { fontSize: 13, fontWeight: 'bold', color: '#333' },
   fontSizeDisplay: { fontSize: 14, fontWeight: 'bold', minWidth: 20, textAlign: 'center', color: '#333' },
-
-  // 💡 [추가] 수동 인증 전용 카드 및 귤색 브라우저 연동 버튼 스타일
-  authCard: { backgroundColor: '#ffffff', width: width * 0.88, padding: 28, borderRadius: 24, alignItems: 'center', shadowColor: '#000', shadowOpacity: 0.06, shadowRadius: 12, elevation: 4 },
-  safariTriggerBtn: { backgroundColor: '#FF9500', width: '100%', paddingVertical: 15, borderRadius: 14, alignItems: 'center', shadowColor: '#FF9500', shadowOpacity: 0.2, shadowRadius: 4 }
+ 
+  // 클라우드플레어 인증용 슬라이드업 패널
+  authPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, height: height * 0.88, backgroundColor: '#fff', borderTopLeftRadius: 20, borderTopRightRadius: 20, shadowColor: '#000', shadowOffset: { width: 0, height: -3 }, shadowOpacity: 0.15, shadowRadius: 8, elevation: 20, zIndex: 999, overflow: 'hidden' },
+  authPanelDark: { backgroundColor: '#1a1a1a' },
+  authPanelHandle: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#eee', gap: 8 },
+  authPanelHandleDark: { borderBottomColor: '#2c2c2c' },
+  authPanelDot: { width: 36, height: 4, backgroundColor: '#c7c7cc', borderRadius: 2, alignSelf: 'center' },
+  authPanelTitle: { fontSize: 13, fontWeight: '600', color: '#333', flex: 1 },
 })
