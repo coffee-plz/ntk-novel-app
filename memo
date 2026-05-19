@@ -1,3 +1,11 @@
 npx expo start --tunnel
 
 드가자
+
+eas update --channel preview --message "프리뷰 테스트 업데이트"
+
+이거는 프리뷰 채널로 올리기.
+
+eas update --branch production --message "클로드 수정"
+
+이건 프로덕션 채널
