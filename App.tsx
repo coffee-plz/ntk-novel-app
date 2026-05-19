@@ -504,6 +504,9 @@ export default function App() {
     const isChallenge = navState.title?.includes('Just a moment') || navState.url.includes('challenges.cloudflare.com') || (navState.loading && navState.title === '');
     setShowChallenge(isChallenge)
     
+    // 인증 패널이 열려있는 동안은 자동 전환하지 않음 — 유저가 직접 완료 버튼을 눌러야 함
+    if (step === 'auth') return
+ 
     const domainKey = baseDomain.replace(/^https?:\/\//, '')
     if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes(domainKey)) {
       fetchedRef.current = true
@@ -591,6 +594,22 @@ export default function App() {
           <Text style={[styles.authPanelTitle, isDarkMode && styles.textDark]}>
             🔐 보안 인증 — 완료되면 자동으로 이동합니다
           </Text>
+          <TouchableOpacity
+            onPress={() => {
+              fetchedRef.current = false
+              // 인증 완료 후 이 시점에 shadowRoot 인터셉터 주입
+              webviewRef.current?.injectJavaScript(INJECTED_BEFORE_CONTENT)
+              if (novelStatus !== 'favorites') {
+                setStep('loading')
+                webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery))
+              } else {
+                setStep('list')
+              }
+            }}
+            style={styles.authPanelCloseBtn}
+          >
+            <Text style={styles.authPanelCloseBtnText}>완료</Text>
+          </TouchableOpacity>
         </View>
         <WebView
           key={clearCacheKey}
@@ -606,7 +625,6 @@ export default function App() {
           userAgent={webViewCustomUA}
           onNavigationStateChange={onNavigationStateChange}
           onMessage={onMessage}
-          injectedJavaScriptBeforeContentLoaded={INJECTED_BEFORE_CONTENT}
         />
       </Animated.View>
  
@@ -1166,4 +1184,6 @@ const styles = StyleSheet.create({
   authPanelHandleDark: { borderBottomColor: '#2c2c2c' },
   authPanelDot: { width: 36, height: 4, backgroundColor: '#c7c7cc', borderRadius: 2, alignSelf: 'center' },
   authPanelTitle: { fontSize: 13, fontWeight: '600', color: '#333', flex: 1 },
+  authPanelCloseBtn: { paddingHorizontal: 14, paddingVertical: 6, backgroundColor: '#007AFF', borderRadius: 14 },
+  authPanelCloseBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 13 },
 })
