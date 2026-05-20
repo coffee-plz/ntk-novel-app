@@ -8,7 +8,7 @@ import Slider from '@react-native-community/slider'
 const { width, height } = Dimensions.get('window');
 
 interface Novel { id: string; title: string; author: string; status: string; episodeCount: number; genre: string; thumbnailUrl: string; }
-interface Episode { id: string; num: string; title: string; date: string; href: string; }
+interface Episode { id: string; num: string; title: string; date: string; href: string; paid: 'free' | 'partial' | 'paid' | ''; platform: string }
 interface NovelDetail { description: string; tags: string; thumbnail: string; }
 type FilterState = 'none' | 'include' | 'exclude'
 
@@ -174,14 +174,29 @@ const makeFetchEpisodesJS = (novelId: string) => `
       thumbnail: doc.querySelector('.nd-summary img, .hero-v2-cover img')?.src || '',
       tags: Array.from(doc.querySelectorAll('.hero-v2-tag')).map(a => a.innerText.trim()).join(' ')
     };
+    var debugLi = doc.querySelector('ul.novel-eps li[data-ep]');
+    var debugHtml = debugLi ? debugLi.innerHTML : 'li not found';
+    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'debug', html: debugHtml.substring(0, 800) }));
     var items = Array.from(doc.querySelectorAll('ul.novel-eps li[data-ep]')).map(li => {
       var a = li.querySelector('a');
+      var badge = li.querySelector('[class*="paid-badge--"]');
+      var paidType = '';
+      if (badge) {
+        var cn = badge.getAttribute('class') || '';
+        if (cn.indexOf('paid-badge--free') !== -1) paidType = 'free';
+        else if (cn.indexOf('paid-badge--partial') !== -1) paidType = 'partial';
+        else if (cn.indexOf('paid-badge--paid') !== -1) paidType = 'paid';
+      }
+      var metaSpans = Array.from(li.querySelectorAll('.nv-meta span'));
+      var platform = metaSpans.length > 0 ? metaSpans[0].innerText.trim() : '';
       return {
         id: li.getAttribute('data-ep'),
         href: a ? a.getAttribute('href') : '',
         num: li.querySelector('.ne-num')?.innerText.trim() || '',
         title: li.querySelector('.ne-title')?.innerText.trim() || '',
-        date: li.querySelector('.ne-date')?.innerText.trim() || ''
+        date: li.querySelector('.ne-date')?.innerText.trim() || '',
+        paid: paidType,
+        platform: platform
       };
     });
     window.ReactNativeWebView.postMessage(JSON.stringify({
@@ -502,6 +517,10 @@ export default function App() {
   const onMessage = (event: any) => {
     try {
       const msg = JSON.parse(event.nativeEvent.data)
+      if (msg.type === 'debug') {
+        Alert.alert('DEBUG', msg.html)
+        return
+      }
       if (msg.type === 'novels') {
         const newNovels = msg.data.novels || []
         if (newNovels.length < 20) setHasMore(false)
@@ -957,6 +976,8 @@ export default function App() {
               {episodes.map((item) => {
                 const isRead = readEpisodes[item.id]
                 const isLastRead = readHistory[selectedNovel.id]?.id === item.id
+                const paidLabel = item.paid === 'free' ? null : item.paid === 'partial' ? '🔸' : item.paid === 'paid' ? '💎' : null
+                const paidStyle = item.paid === 'partial' ? styles.badgePartial : item.paid === 'paid' ? styles.badgePaid : null
                 return (
                   <TouchableOpacity key={item.id} style={[styles.card, isDarkMode && styles.borderDark]} onPress={() => openReader(item)}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -964,9 +985,16 @@ export default function App() {
                       <Text style={[styles.novelTitle, isDarkMode && styles.textDark, isLastRead && styles.readNovelTitle, { flex: 1 }]}>
                         {item.num} {item.title}
                       </Text>
+                      {paidLabel && (
+                        <View style={[styles.paidBadge, paidStyle]}>
+                          <Text style={styles.paidBadgeText}>{paidLabel}</Text>
+                        </View>
+                      )}
                     </View>
                     <TouchableOpacity>
-                      <Text style={[styles.novelAuthor, isDarkMode && styles.textDarkGrey]}>{item.date}</Text>
+                      <Text style={[styles.novelAuthor, isDarkMode && styles.textDarkGrey]}>
+                        {item.platform ? `${item.platform} · ` : ''}{item.date}
+                      </Text>
                     </TouchableOpacity>
                   </TouchableOpacity>
                 )
@@ -1262,6 +1290,10 @@ const styles = StyleSheet.create({
   sortBtnText: { fontSize: 12, fontWeight: '600', color: '#555' },
   sortBtnTextActive: { color: '#fff' },
   readDot: { fontSize: 8, color: '#007AFF', marginTop: 2 },
+  paidBadge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, backgroundColor: '#e8f4e8' },
+  badgePartial: { backgroundColor: '#fff3e0' },
+  badgePaid: { backgroundColor: '#f3e5f5' },
+  paidBadgeText: { fontSize: 11 },
 
   // 클라우드플레어 인증용 슬라이드업 패널
   authPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, height: height * 0.88, backgroundColor: '#fff', borderTopLeftRadius: 20, borderTopRightRadius: 20, shadowColor: '#000', shadowOffset: { width: 0, height: -3 }, shadowOpacity: 0.15, shadowRadius: 8, elevation: 20, zIndex: 999, overflow: 'hidden' },
