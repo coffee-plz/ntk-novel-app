@@ -1,5 +1,5 @@
 import { StatusBar } from 'expo-status-bar'
-import { StyleSheet, View, Text, FlatList, TouchableOpacity, ActivityIndicator, ScrollView, SafeAreaView, Modal, TextInput, Alert, Dimensions, Animated } from 'react-native'
+import { StyleSheet, View, Text, FlatList, TouchableOpacity, ActivityIndicator, ScrollView, SafeAreaView, Modal, TextInput, Alert, Dimensions, Animated, Image } from 'react-native'
 import { WebView } from 'react-native-webview'
 import { useRef, useState, useEffect } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
@@ -289,6 +289,8 @@ export default function App() {
   const isSliderMoving = useRef(false) 
 
   const [readerFontSize, setReaderFontSize] = useState(17)
+  const [viewMode, setViewMode] = useState<'list' | 'thumbnail'>('list')
+  const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({})
 
   // 웹뷰 인증 패널 슬라이드 애니메이션
   const authPanelAnim = useRef(new Animated.Value(height)).current
@@ -313,7 +315,24 @@ export default function App() {
     }
   }, [step])
 
-  const saveReadingPosition = async (yOffset: number) => {
+  const refreshUnreadCounts = () => {
+    const counts: Record<string, number> = {}
+    favorites.forEach(novel => {
+      const lastRead = readHistory[novel.id]
+      if (!lastRead) {
+        counts[novel.id] = novel.episodeCount || 0
+      } else {
+        const lastNum = parseInt(lastRead.num) || 0
+        const total = novel.episodeCount || 0
+        counts[novel.id] = Math.max(0, total - lastNum)
+      }
+    })
+    setUnreadCounts(counts)
+  }
+
+  useEffect(() => {
+    if (novelStatus === 'favorites') refreshUnreadCounts()
+  }, [favorites, readHistory, novelStatus])
     if (!selectedNovel || !selectedEpisode) return;
     const storageKey = `SAVED_POS_${selectedNovel.id}_${selectedEpisode.id}`;
     try {
@@ -660,6 +679,7 @@ export default function App() {
   const displayNovels = novelStatus === 'favorites' ? favorites : novels
 
   return (
+    <SafeAreaProvider>
     <SafeAreaView style={[styles.container, isDarkMode && styles.containerDark]}>
       <StatusBar style={isDarkMode ? "light" : "dark"} />
 
@@ -1071,6 +1091,14 @@ export default function App() {
                   </TouchableOpacity>
                 </View>
                 
+                <TouchableOpacity style={[styles.settingsToggleBtn, isDarkMode && styles.btnDarkGrey]} onPress={() => setViewMode(v => v === 'list' ? 'thumbnail' : 'list')}>
+                  <Text style={{ fontSize: 16 }}>{viewMode === 'list' ? '▦' : '☰'}</Text>
+                </TouchableOpacity>
+                {novelStatus === 'favorites' && (
+                  <TouchableOpacity style={[styles.settingsToggleBtn, isDarkMode && styles.btnDarkGrey]} onPress={refreshUnreadCounts}>
+                    <Text style={{ fontSize: 16 }}>🔄</Text>
+                  </TouchableOpacity>
+                )}
                 <TouchableOpacity style={[styles.settingsToggleBtn, isDarkMode && styles.btnDarkGrey]} onPress={() => setShowSettingsModal(true)}>
                   <Text style={{ fontSize: 16 }}>⚙️</Text>
                 </TouchableOpacity>
@@ -1159,14 +1187,54 @@ export default function App() {
             )}
 
             <FlatList
+              key={viewMode}
               data={displayNovels}
               keyExtractor={(item, index) => item.id + index}
+              numColumns={viewMode === 'thumbnail' ? 3 : 1}
               renderItem={({ item }) => {
                 const isFav = favorites.some(fav => fav.id === item.id)
+                const unread = unreadCounts[item.id]
+
+                if (viewMode === 'thumbnail') {
+                  return (
+                    <TouchableOpacity
+                      style={[styles.thumbCard, isDarkMode && styles.thumbCardDark]}
+                      onPress={() => fetchEpisodes(item)}
+                      onLongPress={() => toggleFavorite(item)}
+                    >
+                      {item.thumbnailUrl ? (
+                        <Image
+                          source={{ uri: item.thumbnailUrl }}
+                          style={styles.thumbImage}
+                          resizeMode="cover"
+                        />
+                      ) : (
+                        <View style={[styles.thumbImagePlaceholder, isDarkMode && styles.btnDarkGrey]}>
+                          <Text style={{ fontSize: 28 }}>📖</Text>
+                        </View>
+                      )}
+                      {unread > 0 && (
+                        <View style={styles.thumbUnreadBadge}>
+                          <Text style={styles.thumbUnreadBadgeText}>+{unread}</Text>
+                        </View>
+                      )}
+                      {isFav && <Text style={styles.thumbFavStar}>⭐</Text>}
+                      <Text numberOfLines={2} style={[styles.thumbTitle, isDarkMode && styles.textDark]}>{item.title}</Text>
+                    </TouchableOpacity>
+                  )
+                }
+
                 return (
                   <View style={[styles.cardContainer, isDarkMode && styles.borderDark]}>
                     <TouchableOpacity style={{ flex: 1, padding: 16 }} onPress={() => fetchEpisodes(item)}>
-                      <Text style={[styles.novelTitle, isDarkMode && styles.textDark]}>{item.title}</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                        <Text style={[styles.novelTitle, isDarkMode && styles.textDark]}>{item.title}</Text>
+                        {unread > 0 && (
+                          <View style={styles.unreadBadge}>
+                            <Text style={styles.unreadBadgeText}>+{unread}</Text>
+                          </View>
+                        )}
+                      </View>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2, flexWrap: 'wrap' }}>
                         <Text style={[styles.novelAuthor, isDarkMode && styles.textDarkGrey]}>
                           {item.author}{item.genre ? ` · ${item.genre}` : ''}{item.episodeCount ? ` · ${item.episodeCount}화` : ''}
@@ -1204,6 +1272,7 @@ export default function App() {
         )}
       </View>
     </SafeAreaView>
+    </SafeAreaProvider>
   )
 }
 
@@ -1349,6 +1418,16 @@ const styles = StyleSheet.create({
   paidTagFree: { backgroundColor: '#34C759', color: '#fff' },
   paidTagPartial: { backgroundColor: '#FF9500', color: '#fff' },
   paidTagPaid: { backgroundColor: '#5856D6', color: '#fff' },
+  unreadBadge: { backgroundColor: '#FF3B30', borderRadius: 10, paddingHorizontal: 6, paddingVertical: 2, minWidth: 20, alignItems: 'center' },
+  unreadBadgeText: { color: '#fff', fontSize: 10, fontWeight: 'bold' },
+  thumbCard: { width: (width - 4) / 3, padding: 4, alignItems: 'center', position: 'relative' },
+  thumbCardDark: { backgroundColor: '#121212' },
+  thumbImage: { width: '100%', aspectRatio: 0.7, borderRadius: 6, backgroundColor: '#f0f0f0' },
+  thumbImagePlaceholder: { width: '100%', aspectRatio: 0.7, borderRadius: 6, backgroundColor: '#f0f0f0', justifyContent: 'center', alignItems: 'center' },
+  thumbTitle: { fontSize: 11, marginTop: 4, textAlign: 'center', color: '#333', width: '100%' },
+  thumbFavStar: { position: 'absolute', top: 8, right: 8, fontSize: 12 },
+  thumbUnreadBadge: { position: 'absolute', top: 8, left: 8, backgroundColor: '#FF3B30', borderRadius: 10, paddingHorizontal: 5, paddingVertical: 2 },
+  thumbUnreadBadgeText: { color: '#fff', fontSize: 10, fontWeight: 'bold' },
   paidBadge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, backgroundColor: '#e8f4e8' },
   badgePartial: { backgroundColor: '#fff3e0' },
   badgePaid: { backgroundColor: '#f3e5f5' },
