@@ -7,7 +7,7 @@ import Slider from '@react-native-community/slider'
 
 const { width, height } = Dimensions.get('window');
 
-interface Novel { id: string; title: string; author: string; status: string; episodeCount: number; genre: string; thumbnailUrl: string; }
+interface Novel { id: string; title: string; author: string; status: string; episodeCount: number; genre: string; thumbnailUrl: string; platform: string; paid: string }
 interface Episode { id: string; num: string; title: string; date: string; href: string; paid: 'free' | 'partial' | 'paid' | ''; platform: string }
 interface NovelDetail { description: string; tags: string; thumbnail: string; }
 type FilterState = 'none' | 'include' | 'exclude'
@@ -146,14 +146,48 @@ const makeFetchNovelsJS = (
   const filterParams = buildFilterParams(genreStates, platformStates, tagStates)
   const searchParam = search ? `&q=${encodeURIComponent(search)}` : ''
   const sortParam = sort ? `&sort=${sort}` : ''
-  const url = `/api/novel-list?status=${status}${filterParams}${searchParam}${sortParam}&page=${page}&pageSize=20&withTotal=1`
+  const statusPath = status === 'completed' ? 'novel-end' : 'novel'
+  const url = `/${statusPath}?status=${status}${filterParams}${searchParam}${sortParam}&page=${page}`
   return `
   (function() {
-    fetch('${url}', { headers: { 'Accept': 'application/json' } })
-    .then(r => r.json())
-    .then(data => {
+    fetch('${url}', { headers: { 'Accept': 'text/html' } })
+    .then(r => r.text())
+    .then(html => {
+      var parser = new DOMParser();
+      var doc = parser.parseFromString(html, 'text/html');
+      var items = Array.from(doc.querySelectorAll('li:has(a.novel-card), li:has(.nv-title)')).map(li => {
+        var a = li.querySelector('a.novel-card, a[href^="/novel/"]');
+        var href = a ? a.getAttribute('href') : '';
+        var id = href ? href.replace('/novel/', '').split('/')[0] : '';
+        var badge = li.querySelector('[class*="paid-badge--"]');
+        var paidType = '';
+        if (badge) {
+          var cn = badge.getAttribute('class') || '';
+          if (cn.indexOf('paid-badge--free') !== -1) paidType = 'free';
+          else if (cn.indexOf('paid-badge--partial') !== -1) paidType = 'partial';
+          else if (cn.indexOf('paid-badge--paid') !== -1) paidType = 'paid';
+        }
+        var metaSpans = Array.from(li.querySelectorAll('.nv-meta span'));
+        var platform = metaSpans.length > 0 ? metaSpans[0].innerText.trim() : '';
+        var epCountText = metaSpans.length > 1 ? metaSpans[1].innerText.trim() : '';
+        var epCount = parseInt(epCountText) || 0;
+        var isDone = (li.querySelector('.nv-badge--done') !== null);
+        return {
+          id: id,
+          title: li.querySelector('.nv-title')?.innerText.trim() || '',
+          author: li.querySelector('.nv-author')?.innerText.trim() || '',
+          status: isDone ? 'completed' : '${status}',
+          episodeCount: epCount,
+          genre: li.querySelector('.nv-genre')?.innerText.trim() || '',
+          thumbnailUrl: li.querySelector('img')?.src || '',
+          platform: platform,
+          paid: paidType
+        };
+      }).filter(n => n.id && n.title);
+      var total = parseInt(doc.querySelector('[data-total]')?.getAttribute('data-total') || '0');
+      var hasMore = items.length >= 20;
       window.ReactNativeWebView.postMessage(JSON.stringify({
-        type: 'novels', data: data, page: ${page}, status: '${status}'
+        type: 'novels', data: { novels: items, total: total }, page: ${page}, status: '${status}', hasMore: hasMore
       }));
     })
     .catch(e => { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message })); });
@@ -174,9 +208,6 @@ const makeFetchEpisodesJS = (novelId: string) => `
       thumbnail: doc.querySelector('.nd-summary img, .hero-v2-cover img')?.src || '',
       tags: Array.from(doc.querySelectorAll('.hero-v2-tag')).map(a => a.innerText.trim()).join(' ')
     };
-    var debugLi = doc.querySelector('ul.novel-eps li[data-ep]');
-    var debugHtml = debugLi ? debugLi.innerHTML : 'li not found';
-    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'debug', html: debugHtml.substring(0, 800) }));
     var items = Array.from(doc.querySelectorAll('ul.novel-eps li[data-ep]')).map(li => {
       var a = li.querySelector('a');
       var badge = li.querySelector('[class*="paid-badge--"]');
@@ -517,13 +548,9 @@ export default function App() {
   const onMessage = (event: any) => {
     try {
       const msg = JSON.parse(event.nativeEvent.data)
-      if (msg.type === 'debug') {
-        Alert.alert('DEBUG', msg.html)
-        return
-      }
       if (msg.type === 'novels') {
         const newNovels = msg.data.novels || []
-        if (newNovels.length < 20) setHasMore(false)
+        if (msg.hasMore === false || newNovels.length < 20) setHasMore(false)
         else setHasMore(true)
 
         if (msg.page === 1) setNovels(newNovels)
@@ -1125,9 +1152,21 @@ export default function App() {
                   <View style={[styles.cardContainer, isDarkMode && styles.borderDark]}>
                     <TouchableOpacity style={{ flex: 1, padding: 16 }} onPress={() => fetchEpisodes(item)}>
                       <Text style={[styles.novelTitle, isDarkMode && styles.textDark]}>{item.title}</Text>
-                      <Text style={[styles.novelAuthor, isDarkMode && styles.textDarkGrey]}>
-                        {item.author} · {item.genre} {item.episodeCount ? `· ${item.episodeCount}화` : ''}
-                      </Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2, flexWrap: 'wrap' }}>
+                        <Text style={[styles.novelAuthor, isDarkMode && styles.textDarkGrey]}>
+                          {item.author}{item.genre ? ` · ${item.genre}` : ''}{item.episodeCount ? ` · ${item.episodeCount}화` : ''}
+                        </Text>
+                        {item.platform ? (
+                          <Text style={styles.platformTag}>{item.platform}</Text>
+                        ) : null}
+                        {item.paid === 'free' ? (
+                          <Text style={[styles.paidTag, styles.paidTagFree]}>무료</Text>
+                        ) : item.paid === 'partial' ? (
+                          <Text style={[styles.paidTag, styles.paidTagPartial]}>🔸일부</Text>
+                        ) : item.paid === 'paid' ? (
+                          <Text style={[styles.paidTag, styles.paidTagPaid]}>💎유료</Text>
+                        ) : null}
+                      </View>
                     </TouchableOpacity>
                     <TouchableOpacity style={styles.favoriteListBtn} onPress={() => toggleFavorite(item)}>
                       <Text style={{ fontSize: 20 }}>{isFav ? '⭐' : '☆'}</Text>
@@ -1290,6 +1329,11 @@ const styles = StyleSheet.create({
   sortBtnText: { fontSize: 12, fontWeight: '600', color: '#555' },
   sortBtnTextActive: { color: '#fff' },
   readDot: { fontSize: 8, color: '#007AFF', marginTop: 2 },
+  platformTag: { fontSize: 11, color: '#fff', backgroundColor: '#636366', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, overflow: 'hidden' },
+  paidTag: { fontSize: 11, paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, overflow: 'hidden' },
+  paidTagFree: { backgroundColor: '#34C759', color: '#fff' },
+  paidTagPartial: { backgroundColor: '#FF9500', color: '#fff' },
+  paidTagPaid: { backgroundColor: '#5856D6', color: '#fff' },
   paidBadge: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, backgroundColor: '#e8f4e8' },
   badgePartial: { backgroundColor: '#fff3e0' },
   badgePaid: { backgroundColor: '#f3e5f5' },
