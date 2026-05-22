@@ -481,7 +481,7 @@ export default function App() {
       setReadHistory(newHistory)
       await AsyncStorage.setItem('novelReadHistory', JSON.stringify(newHistory))
 
-      const newReadEpisodes = { ...readEpisodes, [episode.id]: true }
+      const newReadEpisodes = { ...readEpisodes, [`${novelId}_${episode.id}`]: true }
       setReadEpisodes(newReadEpisodes)
       await AsyncStorage.setItem('novelReadEpisodes', JSON.stringify(newReadEpisodes))
     } catch (e) { console.log(e) }
@@ -815,6 +815,21 @@ export default function App() {
             </View>
 
             <View style={[styles.settingItemVertical, { borderTopWidth: 1, borderTopColor: isDarkMode ? '#2c2c2c' : '#eee', paddingTop: 16 }]}>
+              <Text style={[styles.settingLabel, isDarkMode && styles.textDark]}>읽음 기록 초기화</Text>
+              <TouchableOpacity style={[styles.clearCacheBtnAction, { backgroundColor: '#FF3B30' }]} onPress={async () => {
+                try {
+                  await AsyncStorage.removeItem('novelReadEpisodes')
+                  await AsyncStorage.removeItem('novelReadHistory')
+                  setReadEpisodes({})
+                  setReadHistory({})
+                  Alert.alert('완료', '읽음 기록이 초기화되었습니다.')
+                } catch (e) { console.log(e) }
+              }}>
+                <Text style={styles.clearCacheBtnText}>읽음 기록 전체 초기화</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={[styles.settingItemVertical, { borderTopWidth: 1, borderTopColor: isDarkMode ? '#2c2c2c' : '#eee', paddingTop: 16 }]}>
               <Text style={[styles.settingLabel, isDarkMode && styles.textDark]}>클라우드플레어 디버깅</Text>
               <TouchableOpacity style={styles.clearCacheBtnAction} onPress={handleClearCacheAndCookie}>
                 <Text style={styles.clearCacheBtnText}>웹뷰 캐시 및 세션 쿠키 전체 초기화</Text>
@@ -1001,7 +1016,7 @@ export default function App() {
                 )}
               </View>
               {episodes.map((item) => {
-                const isRead = readEpisodes[item.id]
+                const isRead = readEpisodes[`${selectedNovel.id}_${item.id}`]
                 const isLastRead = readHistory[selectedNovel.id]?.id === item.id
                 const paidLabel = item.paid === 'free' ? null : item.paid === 'partial' ? '🔸' : item.paid === 'paid' ? '💎' : null
                 const paidStyle = item.paid === 'partial' ? styles.badgePartial : item.paid === 'paid' ? styles.badgePaid : null
