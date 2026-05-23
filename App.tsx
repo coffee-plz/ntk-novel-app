@@ -291,6 +291,7 @@ export default function App() {
   const [readerFontSize, setReaderFontSize] = useState(17)
   const [viewMode, setViewMode] = useState<'list' | 'thumbnail'>('list')
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({})
+  const [showEpMenu, setShowEpMenu] = useState(false)
 
   // 웹뷰 인증 패널 슬라이드 애니메이션
   const authPanelAnim = useRef(new Animated.Value(height)).current
@@ -419,6 +420,10 @@ export default function App() {
   const switchStatus = (status: string) => {
     if (status === novelStatus) return
     setNovelStatus(status)
+    if (status === 'favorites' || status === 'history') {
+      setStep('list')
+      return
+    }
     reloadNovels(status, genreStates, platformStates, tagStates, appliedSearchQuery, novelSort)
   }
 
@@ -678,7 +683,14 @@ export default function App() {
   const activeTagCount = Object.values(tagStates).filter(s => s !== 'none').length
   const totalActiveFilterCount = activeGenreCount + activePlatformCount + activeTagCount
 
-  const displayNovels = novelStatus === 'favorites' ? favorites : novels
+  const displayNovels = novelStatus === 'favorites'
+    ? favorites
+    : novelStatus === 'history'
+    ? Object.entries(readHistory).map(([novelId, ep]) => {
+        const found = favorites.find(f => f.id === novelId)
+        return found || { id: novelId, title: ep.title || '알 수 없는 소설', author: '', status: '', episodeCount: 0, genre: '', thumbnailUrl: '', platform: '', paid: '' }
+      }).filter(Boolean)
+    : novels
 
   return (
     <SafeAreaView style={[styles.container, isDarkMode && styles.containerDark]}>
@@ -1006,14 +1018,57 @@ export default function App() {
               </Text>
 
               <TouchableOpacity 
-                style={{ minWidth: 80, height: 48, justifyContent: 'center', alignItems: 'flex-end' }} 
+                style={{ minWidth: 80, height: 48, justifyContent: 'center', alignItems: 'flex-end', flexDirection: 'row', gap: 8 }} 
                 onPress={() => toggleFavorite(selectedNovel)}
               >
                 <Text style={{ fontSize: 22, textAlign: 'center' }}>
                   {favorites.some(fav => fav.id === selectedNovel.id) ? '⭐' : '☆'}
                 </Text>
               </TouchableOpacity>
+              <TouchableOpacity
+                style={{ paddingHorizontal: 8, height: 48, justifyContent: 'center' }}
+                onPress={() => setShowEpMenu(true)}
+              >
+                <Text style={[{ fontSize: 20 }, isDarkMode && styles.textDark]}>⋯</Text>
+              </TouchableOpacity>
             </View>
+
+            {/* 모두 읽음/안읽음 메뉴 모달 */}
+            <Modal visible={showEpMenu} transparent animationType="fade" onRequestClose={() => setShowEpMenu(false)}>
+              <TouchableOpacity style={styles.epMenuOverlay} activeOpacity={1} onPress={() => setShowEpMenu(false)}>
+                <View style={[styles.epMenuBox, isDarkMode && styles.settingsBoxDark]}>
+                  <TouchableOpacity style={styles.epMenuItem} onPress={async () => {
+                    setShowEpMenu(false)
+                    const newReadEpisodes = { ...readEpisodes }
+                    episodes.forEach(ep => { newReadEpisodes[`${selectedNovel.id}_${ep.id}`] = true })
+                    setReadEpisodes(newReadEpisodes)
+                    await AsyncStorage.setItem('novelReadEpisodes', JSON.stringify(newReadEpisodes))
+                    const lastEp = [...episodes].sort((a, b) => parseInt(b.num) - parseInt(a.num))[0]
+                    if (lastEp) {
+                      const newHistory = { ...readHistory, [selectedNovel.id]: lastEp }
+                      setReadHistory(newHistory)
+                      await AsyncStorage.setItem('novelReadHistory', JSON.stringify(newHistory))
+                    }
+                  }}>
+                    <Text style={[styles.epMenuItemText, isDarkMode && styles.textDark]}>✓ 모두 읽음 처리</Text>
+                  </TouchableOpacity>
+                  <View style={[styles.epMenuDivider, isDarkMode && styles.borderDark]} />
+                  <TouchableOpacity style={styles.epMenuItem} onPress={async () => {
+                    setShowEpMenu(false)
+                    const newReadEpisodes = { ...readEpisodes }
+                    episodes.forEach(ep => { delete newReadEpisodes[`${selectedNovel.id}_${ep.id}`] })
+                    setReadEpisodes(newReadEpisodes)
+                    await AsyncStorage.setItem('novelReadEpisodes', JSON.stringify(newReadEpisodes))
+                    const newHistory = { ...readHistory }
+                    delete newHistory[selectedNovel.id]
+                    setReadHistory(newHistory)
+                    await AsyncStorage.setItem('novelReadHistory', JSON.stringify(newHistory))
+                  }}>
+                    <Text style={[styles.epMenuItemText, { color: '#FF3B30' }]}>✕ 모두 안읽음 처리</Text>
+                  </TouchableOpacity>
+                </View>
+              </TouchableOpacity>
+            </Modal>
 
             <ScrollView style={{ flex: 1 }}>
               <View style={[styles.detailHeader, isDarkMode && styles.detailHeaderDark]}>
@@ -1038,41 +1093,6 @@ export default function App() {
                     <Text style={styles.resumeButtonText}>이어서 보기 ({readHistory[selectedNovel.id].num})</Text>
                   </TouchableOpacity>
                 )}
-              </View>
-              <View style={[styles.actionRow, { paddingTop: 0 }]}>
-                <TouchableOpacity
-                  style={[styles.actionButton, isDarkMode && styles.btnDarkGrey]}
-                  onPress={async () => {
-                    const newReadEpisodes = { ...readEpisodes }
-                    episodes.forEach(ep => { newReadEpisodes[`${selectedNovel.id}_${ep.id}`] = true })
-                    setReadEpisodes(newReadEpisodes)
-                    await AsyncStorage.setItem('novelReadEpisodes', JSON.stringify(newReadEpisodes))
-                    // 마지막 화를 readHistory에 기록해서 미읽은 뱃지도 사라지게
-                    const lastEp = [...episodes].sort((a, b) => parseInt(b.num) - parseInt(a.num))[0]
-                    if (lastEp) {
-                      const newHistory = { ...readHistory, [selectedNovel.id]: lastEp }
-                      setReadHistory(newHistory)
-                      await AsyncStorage.setItem('novelReadHistory', JSON.stringify(newHistory))
-                    }
-                  }}
-                >
-                  <Text style={[styles.actionButtonText, isDarkMode && styles.textDark]}>✓ 모두 읽음</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={[styles.actionButton, isDarkMode && styles.btnDarkGrey]}
-                  onPress={async () => {
-                    const newReadEpisodes = { ...readEpisodes }
-                    episodes.forEach(ep => { delete newReadEpisodes[`${selectedNovel.id}_${ep.id}`] })
-                    setReadEpisodes(newReadEpisodes)
-                    await AsyncStorage.setItem('novelReadEpisodes', JSON.stringify(newReadEpisodes))
-                    const newHistory = { ...readHistory }
-                    delete newHistory[selectedNovel.id]
-                    setReadHistory(newHistory)
-                    await AsyncStorage.setItem('novelReadHistory', JSON.stringify(newHistory))
-                  }}
-                >
-                  <Text style={[styles.actionButtonText, isDarkMode && styles.textDark]}>✕ 모두 안읽음</Text>
-                </TouchableOpacity>
               </View>
               {episodes.map((item) => {
                 const isRead = readEpisodes[`${selectedNovel.id}_${item.id}`]
@@ -1106,30 +1126,9 @@ export default function App() {
 
         {step === 'list' && (
           <View style={{ flex: 1 }}>
-            <View style={styles.listHeaderRow}>
+            <View style={[styles.listHeaderRow, { justifyContent: 'space-between' }]}>
               <Text style={[styles.listTitle, isDarkMode && styles.textDark]}>📚 NTK 소설</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <View style={[styles.tabContainer, isDarkMode && styles.tabContainerDark]}>
-                  <TouchableOpacity
-                    style={[styles.tab, novelStatus === 'favorites' && styles.tabActive, novelStatus === 'favorites' && isDarkMode && styles.tabActiveDark]}
-                    onPress={() => switchStatus('favorites')}
-                  >
-                    <Text style={[styles.tabText, novelStatus === 'favorites' && styles.tabTextActive]}>내 서재</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.tab, novelStatus === 'ongoing-or-hiatus' && styles.tabActive, novelStatus === 'ongoing-or-hiatus' && isDarkMode && styles.tabActiveDark]}
-                    onPress={() => switchStatus('ongoing-or-hiatus')}
-                  >
-                    <Text style={[styles.tabText, novelStatus === 'ongoing-or-hiatus' && styles.tabTextActive]}>연재</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.tab, novelStatus === 'completed' && styles.tabActive, novelStatus === 'completed' && isDarkMode && styles.tabActiveDark]}
-                    onPress={() => switchStatus('completed')}
-                  >
-                    <Text style={[styles.tabText, novelStatus === 'completed' && styles.tabTextActive]}>완결</Text>
-                  </TouchableOpacity>
-                </View>
-                
                 <TouchableOpacity style={[styles.settingsToggleBtn, isDarkMode && styles.btnDarkGrey]} onPress={() => setViewMode(v => v === 'list' ? 'thumbnail' : 'list')}>
                   <Text style={{ fontSize: 16 }}>{viewMode === 'list' ? '▦' : '☰'}</Text>
                 </TouchableOpacity>
@@ -1144,7 +1143,29 @@ export default function App() {
               </View>
             </View>
 
-            {novelStatus !== 'favorites' && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={[styles.tabScrollRow, isDarkMode && styles.tabContainerDark]}
+              contentContainerStyle={{ paddingHorizontal: 12, gap: 6, alignItems: 'center' }}
+            >
+              {[
+                { label: '내 서재', value: 'favorites' },
+                { label: '히스토리', value: 'history' },
+                { label: '연재', value: 'ongoing-or-hiatus' },
+                { label: '완결', value: 'completed' },
+              ].map(tab => (
+                <TouchableOpacity
+                  key={tab.value}
+                  style={[styles.tab, novelStatus === tab.value && styles.tabActive, novelStatus === tab.value && isDarkMode && styles.tabActiveDark]}
+                  onPress={() => switchStatus(tab.value)}
+                >
+                  <Text style={[styles.tabText, novelStatus === tab.value && styles.tabTextActive]}>{tab.label}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+
+            {novelStatus !== 'favorites' && novelStatus !== 'history' && (
               <View style={[styles.sortBarRow, isDarkMode && styles.sortBarRowDark]}>
                 {[
                   { label: '최신순', value: '' },
@@ -1269,7 +1290,7 @@ export default function App() {
                   )
                 }
 
-                return (
+                  return (
                   <View style={[styles.cardContainer, isDarkMode && styles.borderDark]}>
                     <TouchableOpacity style={{ flex: 1, padding: 16 }} onPress={() => fetchEpisodes(item)}>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -1282,9 +1303,15 @@ export default function App() {
                         )}
                       </View>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2, flexWrap: 'wrap' }}>
-                        <Text style={[styles.novelAuthor, isDarkMode && styles.textDarkGrey]}>
-                          {item.author}{item.genre ? ` · ${item.genre}` : ''}{item.episodeCount ? ` · ${item.episodeCount}화` : ''}
-                        </Text>
+                        {novelStatus === 'history' && readHistory[item.id] ? (
+                          <Text style={[styles.novelAuthor, { color: '#007AFF' }]}>
+                            📖 {readHistory[item.id].num} — {readHistory[item.id].title}
+                          </Text>
+                        ) : (
+                          <Text style={[styles.novelAuthor, isDarkMode && styles.textDarkGrey]}>
+                            {item.author}{item.genre ? ` · ${item.genre}` : ''}{item.episodeCount ? ` · ${item.episodeCount}화` : ''}
+                          </Text>
+                        )}
                         {item.platform ? <Text style={styles.platformTag}>{item.platform}</Text> : null}
                         {item.paid === 'free' ? (
                           <Text style={[styles.paidTag, styles.paidTagFree]}>무료</Text>
@@ -1488,4 +1515,10 @@ const styles = StyleSheet.create({
   thumbFavStar: { position: 'absolute', top: 8, right: 8, fontSize: 12 },
   thumbUnreadBadge: { position: 'absolute', top: 8, left: 8, backgroundColor: '#FF3B30', borderRadius: 10, paddingHorizontal: 5, paddingVertical: 2 },
   thumbUnreadBadgeText: { color: '#fff', fontSize: 10, fontWeight: 'bold' },
+  epMenuOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.3)', justifyContent: 'flex-start', alignItems: 'flex-end', paddingTop: 100, paddingRight: 12 },
+  epMenuBox: { backgroundColor: '#fff', borderRadius: 12, minWidth: 180, shadowColor: '#000', shadowOpacity: 0.15, shadowRadius: 8, elevation: 8 },
+  epMenuItem: { paddingHorizontal: 18, paddingVertical: 14 },
+  epMenuItemText: { fontSize: 15, fontWeight: '500', color: '#333' },
+  epMenuDivider: { height: 1, backgroundColor: '#eee', marginHorizontal: 8 },
+  tabScrollRow: { maxHeight: 44, backgroundColor: '#f5f5f5', borderBottomWidth: 1, borderBottomColor: '#eee' },
 })
