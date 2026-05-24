@@ -90,14 +90,21 @@ const EXTRACT_OPENED_SHADOW_JS = `
           if (t.length > 0) results.push(t); 
         } else if (node.nodeType === Node.ELEMENT_NODE) { 
           var tag = node.tagName.toLowerCase(); 
-          if (ignoreTags.indexOf(tag) !== -1) continue; 
+          if (ignoreTags.indexOf(tag) !== -1) continue;
+          var cls = node.getAttribute ? (node.getAttribute('class') || '') : '';
+          if (cls.indexOf('novel-font-size') !== -1) continue;
           collect(node); 
           if (node.shadowRoot) collect(node.shadowRoot); 
         } 
       } 
     } 
     collect(contentWrapper); 
-    var finalContent = results.filter(t => !['글자', 'px', '설정', '목록', '테마'].some(w => t.includes(w)) && t.length > 1).join('\\n\\n'); 
+    var finalContent = results.filter(t => {
+      if (t.length <= 1) return false;
+      if (/^\d+px$/.test(t)) return false;
+      if (['글자', 'px', '설정', '목록', '테마', '폰트', '크기', '배경', '색상'].some(w => t.includes(w))) return false;
+      return true;
+    }).join('\\n\\n'); 
     
     if (finalContent.length > 500 || checkCount > 60) { 
       clearInterval(timer); 
@@ -715,11 +722,12 @@ export default function App() {
           <TouchableOpacity
             onPress={() => {
               fetchedRef.current = false
-              // 인증 완료 후 이 시점에 shadowRoot 인터셉터 주입
-              webviewRef.current?.injectJavaScript(INJECTED_BEFORE_CONTENT)
-              if (novelStatus !== 'favorites') {
+              if (novelStatus !== 'favorites' && novelStatus !== 'history') {
                 setStep('loading')
-                webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery))
+                // WebView가 /novel로 이동 완료 후 fetch 실행
+                setTimeout(() => {
+                  webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery, novelSort))
+                }, 800)
               } else {
                 setStep('list')
               }
