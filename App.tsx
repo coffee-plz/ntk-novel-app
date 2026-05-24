@@ -501,9 +501,10 @@ export default function App() {
     reloadNovels(novelStatus, nextGenres, nextPlatforms, nextTags, appliedSearchQuery, novelSort)
   }
 
-  const saveReadHistory = async (novelId: string, episode: Episode) => {
+  const saveReadHistory = async (novelId: string, episode: Episode, novelTitle?: string) => {
     try {
-      const newHistory = { ...readHistory, [novelId]: episode }
+      const entry = novelTitle ? { ...episode, novelTitle } : episode
+      const newHistory = { ...readHistory, [novelId]: entry }
       setReadHistory(newHistory)
       await AsyncStorage.setItem('novelReadHistory', JSON.stringify(newHistory))
 
@@ -643,7 +644,7 @@ export default function App() {
   }
 
   const openReader = (episode: Episode) => {
-    if (selectedNovel) saveReadHistory(selectedNovel.id, episode)
+    if (selectedNovel) saveReadHistory(selectedNovel.id, episode, selectedNovel.title)
     setSelectedEpisode(episode)
     setStep('loading')
     setReaderText('')
@@ -688,7 +689,8 @@ export default function App() {
     : novelStatus === 'history'
     ? Object.entries(readHistory).map(([novelId, ep]) => {
         const found = favorites.find(f => f.id === novelId)
-        return found || { id: novelId, title: ep.title || '알 수 없는 소설', author: '', status: '', episodeCount: 0, genre: '', thumbnailUrl: '', platform: '', paid: '' }
+        const title = found?.title || (ep as any).novelTitle || novelId
+        return found || { id: novelId, title, author: '', status: '', episodeCount: 0, genre: '', thumbnailUrl: '', platform: '', paid: '' }
       }).filter(Boolean)
     : novels
 
@@ -1137,6 +1139,19 @@ export default function App() {
                     <Text style={{ fontSize: 16 }}>🔄</Text>
                   </TouchableOpacity>
                 )}
+                {novelStatus === 'history' && (
+                  <TouchableOpacity style={[styles.settingsToggleBtn, isDarkMode && styles.btnDarkGrey]} onPress={() => {
+                    Alert.alert('히스토리 초기화', '모든 히스토리를 삭제하시겠습니까?', [
+                      { text: '취소', style: 'cancel' },
+                      { text: '삭제', style: 'destructive', onPress: async () => {
+                        setReadHistory({})
+                        await AsyncStorage.setItem('novelReadHistory', JSON.stringify({}))
+                      }}
+                    ])
+                  }}>
+                    <Text style={{ fontSize: 14, color: '#FF3B30', fontWeight: 'bold' }}>전체삭제</Text>
+                  </TouchableOpacity>
+                )}
                 <TouchableOpacity style={[styles.settingsToggleBtn, isDarkMode && styles.btnDarkGrey]} onPress={() => setShowSettingsModal(true)}>
                   <Text style={{ fontSize: 16 }}>⚙️</Text>
                 </TouchableOpacity>
@@ -1325,6 +1340,16 @@ export default function App() {
                     <TouchableOpacity style={styles.favoriteListBtn} onPress={() => toggleFavorite(item)}>
                       <Text style={{ fontSize: 20 }}>{isFav ? '⭐' : '☆'}</Text>
                     </TouchableOpacity>
+                    {novelStatus === 'history' && (
+                      <TouchableOpacity style={[styles.favoriteListBtn, { paddingLeft: 0 }]} onPress={async () => {
+                        const newHistory = { ...readHistory }
+                        delete newHistory[item.id]
+                        setReadHistory(newHistory)
+                        await AsyncStorage.setItem('novelReadHistory', JSON.stringify(newHistory))
+                      }}>
+                        <Text style={{ fontSize: 18, color: '#FF3B30' }}>🗑</Text>
+                      </TouchableOpacity>
+                    )}
                   </View>
                 )
               }}
