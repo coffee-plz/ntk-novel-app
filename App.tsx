@@ -1,4 +1,7 @@
 import { StatusBar } from 'expo-status-bar'
+import * as Clipboard from 'expo-clipboard'
+import * as FileSystem from 'expo-file-system'
+import * as Sharing from 'expo-sharing'
 import { StyleSheet, View, Text, FlatList, TouchableOpacity, ActivityIndicator, ScrollView, SafeAreaView, Modal, TextInput, Alert, Dimensions, Animated, Image } from 'react-native'
 import { WebView } from 'react-native-webview'
 import { useRef, useState, useEffect } from 'react'
@@ -69,7 +72,12 @@ const EXTRACT_OPENED_SHADOW_JS = `
 (function() { 
   var checkCount = 0; 
   var timer = setInterval(function() { 
-    var contentWrapper = document.querySelector('.novel-content, .ep-content, #viewer, article');
+    // 디버그: 렌더링 후 실제 DOM 구조 확인
+    if (checkCount === 3) {
+      var bodySnap = document.body.innerHTML.substring(0, 1000);
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'debug', html: bodySnap }));
+    }
+    var contentWrapper = document.querySelector('.novel-content, .ep-content, #viewer, article, .reader-content, .content-wrap, [class*="content"], [class*="reader"], [class*="viewer"]');
     if (!contentWrapper) { 
       checkCount++;
       if (checkCount > 60) {
@@ -299,6 +307,9 @@ export default function App() {
   const [viewMode, setViewMode] = useState<'list' | 'thumbnail'>('list')
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({})
   const [showEpMenu, setShowEpMenu] = useState(false)
+  const [isRefreshing, setIsRefreshing] = useState(false)
+  const listScrollRef = useRef<FlatList>(null)
+  const savedScrollOffset = useRef(0)
 
   // 웹뷰 인증 패널 슬라이드 애니메이션
   const authPanelAnim = useRef(new Animated.Value(height)).current
@@ -322,6 +333,20 @@ export default function App() {
       }).start()
     }
   }, [step])
+
+  const handleRefresh = () => {
+    if (novelStatus === 'favorites' || novelStatus === 'history') {
+      if (novelStatus === 'favorites') refreshUnreadCounts()
+      setIsRefreshing(false)
+      return
+    }
+    setIsRefreshing(true)
+    setNovels([])
+    setPage(1)
+    setHasMore(true)
+    fetchedRef.current = true
+    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery, novelSort))
+  }
 
   const refreshUnreadCounts = () => {
     const counts: Record<string, number> = {}
@@ -582,8 +607,13 @@ export default function App() {
   const onMessage = (event: any) => {
     try {
       const msg = JSON.parse(event.nativeEvent.data)
+      if (msg.type === 'debug') {
+        Alert.alert('DEBUG', msg.html)
+        return
+      }
       if (msg.type === 'novels') {
         const newNovels = msg.data.novels || []
+        setIsRefreshing(false)
         if (msg.hasMore === false || newNovels.length < 20) setHasMore(false)
         else setHasMore(true)
 
@@ -648,6 +678,15 @@ export default function App() {
     setStep('loading')
     setNovelDetail(null)
     webviewRef.current?.injectJavaScript(makeFetchEpisodesJS(novel.id))
+  }
+
+  const goBackToList = () => {
+    setStep('list')
+    setTimeout(() => {
+      if (savedScrollOffset.current > 0) {
+        listScrollRef.current?.scrollToOffset({ offset: savedScrollOffset.current, animated: false })
+      }
+    }, 50)
   }
 
   const openReader = (episode: Episode) => {
@@ -940,6 +979,42 @@ export default function App() {
                 <Text numberOfLines={1} style={[styles.readerHeaderTitle, isDarkMode && styles.textDark]}>
                   {selectedEpisode.num} {selectedEpisode.title}
                 </Text>
+                <TouchableOpacity
+                  style={{ paddingHorizontal: 10, paddingVertical: 6 }}
+                  onPress={() => {
+                    Alert.alert('본문 저장', '저장 방식을 선택하세요', [
+                      {
+                        text: '📋 클립보드 복사',
+                        onPress: async () => {
+                          await Clipboard.setStringAsync(readerText)
+                          Alert.alert('복사 완료', '본문이 클립보드에 복사됐습니다.')
+                        }
+                      },
+                      {
+                        text: '📄 TXT 파일로 저장',
+                        onPress: async () => {
+                          try {
+                            const fileName = `${selectedNovel?.title}_${selectedEpisode.num}.txt`
+                              .replace(/[\\/:*?"<>|]/g, '_')
+                            const filePath = `${FileSystem.cacheDirectory}${fileName}`
+                            await FileSystem.writeAsStringAsync(filePath, readerText, { encoding: FileSystem.EncodingType.UTF8 })
+                            const canShare = await Sharing.isAvailableAsync()
+                            if (canShare) {
+                              await Sharing.shareAsync(filePath, { mimeType: 'text/plain', dialogTitle: fileName })
+                            } else {
+                              Alert.alert('오류', '파일 공유를 지원하지 않는 기기입니다.')
+                            }
+                          } catch (e) {
+                            Alert.alert('오류', '파일 저장에 실패했습니다.')
+                          }
+                        }
+                      },
+                      { text: '취소', style: 'cancel' }
+                    ])
+                  }}
+                >
+                  <Text style={{ fontSize: 16 }}>💾</Text>
+                </TouchableOpacity>
               </View>
             )}
 
@@ -1015,7 +1090,7 @@ export default function App() {
             ]}>
               <TouchableOpacity 
                 style={{ paddingVertical: 10, minWidth: 80, alignItems: 'flex-start' }} 
-                onPress={() => setStep('list')}
+                onPress={goBackToList}
               >
                 <Text style={[styles.backText, { fontSize: 16, fontWeight: '600' }]}>← 목록</Text>
               </TouchableOpacity>
@@ -1270,10 +1345,15 @@ export default function App() {
             )}
 
             <FlatList
+              ref={listScrollRef}
               key={viewMode}
               data={displayNovels}
               keyExtractor={(item, index) => item.id + index}
               numColumns={viewMode === 'thumbnail' ? 3 : 1}
+              onScroll={e => { savedScrollOffset.current = e.nativeEvent.contentOffset.y }}
+              scrollEventThrottle={16}
+              refreshing={isRefreshing}
+              onRefresh={handleRefresh}
               renderItem={({ item }) => {
                 const isFav = favorites.some(fav => fav.id === item.id)
                 const unread = unreadCounts[item.id] || 0
