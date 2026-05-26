@@ -1422,8 +1422,9 @@ export default function App() {
                           try {
                             const fileName = `${selectedNovel?.title}_${selectedEpisode.num}.txt`
                               .replace(/[\\/:*?"<>|]/g, '_')
-                            const filePath = `${FileSystem.cacheDirectory}${fileName}`
-                            await FileSystem.writeAsStringAsync(filePath, readerText, { encoding: FileSystem.EncodingType.UTF8 })
+                            const fs = FileSystem as any
+                            const filePath = `${fs.cacheDirectory}${fileName}`
+                            await fs.writeAsStringAsync(filePath, readerText, { encoding: 'utf8' })
                             const canShare = await Sharing.isAvailableAsync()
                             if (canShare) {
                               await Sharing.shareAsync(filePath, { mimeType: 'text/plain', dialogTitle: fileName })
@@ -1583,8 +1584,23 @@ export default function App() {
 
             <ScrollView style={{ flex: 1 }}>
               <View style={[styles.detailHeader, isDarkMode && styles.detailHeaderDark]}>
-                <Text style={[styles.title, isDarkMode && styles.textDark]}>{selectedNovel.title}</Text>
-                <Text style={[styles.authorTag, isDarkMode && styles.textDarkGrey]}>{selectedNovel.author} · {selectedNovel.genre}</Text>
+                <View style={{ flexDirection: 'row', gap: 14, marginBottom: 12 }}>
+                  {selectedNovel.thumbnailUrl ? (
+                    <Image
+                      source={{ uri: selectedNovel.thumbnailUrl }}
+                      style={styles.detailThumbnail}
+                      resizeMode="cover"
+                    />
+                  ) : (
+                    <View style={[styles.detailThumbnail, styles.detailThumbnailPlaceholder, isDarkMode && styles.btnDarkGrey]}>
+                      <Text style={{ fontSize: 32 }}>📖</Text>
+                    </View>
+                  )}
+                  <View style={{ flex: 1, justifyContent: 'center' }}>
+                    <Text style={[styles.title, isDarkMode && styles.textDark, { marginBottom: 6 }]}>{selectedNovel.title}</Text>
+                    <Text style={[styles.authorTag, isDarkMode && styles.textDarkGrey, { marginBottom: 0 }]}>{selectedNovel.author} · {selectedNovel.genre}</Text>
+                  </View>
+                </View>
                 {novelDetail && (
                   <View style={[styles.infoBox, isDarkMode && styles.infoBoxDark]}>
                     <Text style={[styles.descriptionText, isDarkMode && styles.textDark]}>{novelDetail.description}</Text>
@@ -1929,6 +1945,8 @@ const styles = StyleSheet.create({
   genreChipTextActive: { color: '#fff' },
   title: { fontSize: 20, fontWeight: 'bold', marginBottom: 4 },
   detailHeader: { padding: 16, backgroundColor: '#f9f9f9', borderBottomWidth: 1, borderBottomColor: '#eee' },
+  detailThumbnail: { width: 90, height: 128, borderRadius: 8, backgroundColor: '#e0e0e0' },
+  detailThumbnailPlaceholder: { justifyContent: 'center', alignItems: 'center' },
   authorTag: { fontSize: 14, color: '#666', marginBottom: 12 },
   infoBox: { backgroundColor: '#fff', padding: 12, borderRadius: 8, borderWidth: 1, borderColor: '#eee' },
   descriptionText: { fontSize: 14, lineHeight: 22, color: '#444', marginBottom: 10 },
