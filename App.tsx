@@ -65,18 +65,14 @@ true;
 `
 
 const EXTRACT_OPENED_SHADOW_JS = `
-(function() { 
-  var checkCount = 0; 
-  var maxChecks = 240;
-  var minLength = 100;
+(function() {
+  var checkCount = 0;
+  var maxChecks = 50; // 최대 10초 대기 (200ms * 50)
   var sent = false;
+  var minLength = 100;
 
   function cleanText(text) {
-    return (text || '')
-      .replace(/\\u00a0/g, ' ')
-      .replace(/[ \\t]+\\n/g, '\\n')
-      .replace(/\\n{3,}/g, '\\n\\n')
-      .trim();
+    return (text || '').replace(/\\u00a0/g, ' ').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
   }
 
   function sendReader(text) {
@@ -89,429 +85,42 @@ const EXTRACT_OPENED_SHADOW_JS = `
     }));
   }
 
-  function getShadowHost() {
-    var novelEl = document.querySelector('#novel_content');
-    var rendered = document.querySelector('.novel-epub-rendered');
-    var toolbar = document.querySelector('.vw-bot-mini--novel');
-    var candidates = [
-      (novelEl && novelEl.getRootNode && novelEl.getRootNode().host),
-      (rendered && rendered.getRootNode && rendered.getRootNode().host),
-      (toolbar && toolbar.parentElement && toolbar.parentElement.querySelector('div[style*="--novel-font-size"]')),
-      document.querySelector('div[style*="--novel-font-size"]')
-    ].filter(Boolean);
-
-    for (var i = 0; i < candidates.length; i++) {
-      if (isNovelRoot(getRoot(candidates[i]))) return candidates[i];
+  // 매 200ms마다 가장 가벼운 타겟만 찌름 (기존 500ms에서 단축, 무거운 스토리지 검색 제거)
+  var timer = setInterval(function() {
+    checkCount++;
+    
+    // 1순위: 가장 빠르고 확실한 윈도우 변수 타겟팅
+    if (typeof window.__novelTTSText === 'string') {
+      var text = cleanText(window.__novelTTSText);
+      if (text.length > minLength) return sendReader(text);
     }
 
-    var all = document.querySelectorAll('body *');
-    for (var j = 0; j < all.length; j++) {
-      if (all[j].tagName && all[j].tagName.toLowerCase() === 'next-route-announcer') continue;
-      if (isNovelRoot(getRoot(all[j]))) return all[j];
+    // 2순위: 렌더링된 요소 직접 확인 (가벼운 DOM 탐색)
+    var content = document.querySelector('#novel_content, .novel-epub-rendered');
+    if (content) {
+      var domText = cleanText(content.innerText || content.textContent);
+      if (domText.length > minLength) return sendReader(domText);
     }
 
-    return candidates[0] || null;
-  }
-
-  function extractFromNovelTTS() {
-    var ttsText = window.__novelTTSText;
-    if (typeof ttsText !== 'string') return '';
-    return cleanText(ttsText);
-  }
-
-  function getWindowTextCandidates() {
-    return Object.keys(window).filter(function(k) {
-      var key = k.toLowerCase();
-      if (key.indexOf('novel') === -1 && key.indexOf('tts') === -1 && key.indexOf('content') === -1 && key.indexOf('episode') === -1) return false;
-      try {
-        return typeof window[k] === 'string' && cleanText(window[k]).length > 0;
-      } catch (e) {
-        return false;
-      }
-    }).map(function(k) {
-      return { key: k, length: cleanText(window[k]).length };
-    }).sort(function(a, b) { return b.length - a.length; }).slice(0, 10);
-  }
-
-  function extractFromWindowTextCandidates() {
-    var candidates = getWindowTextCandidates();
-    for (var i = 0; i < candidates.length; i++) {
-      if (candidates[i].length > minLength) return cleanText(window[candidates[i].key]);
-    }
-    return '';
-  }
-
-  function getStorageTextCandidates() {
-    var results = [];
-    function scanStorage(storage, prefix) {
-      if (!storage) return;
-      for (var i = 0; i < storage.length; i++) {
-        var key = storage.key(i);
-        var low = String(key || '').toLowerCase();
-        if (low.indexOf('novel') === -1 && low.indexOf('tts') === -1 && low.indexOf('content') === -1 && low.indexOf('episode') === -1) continue;
-        var value = storage.getItem(key) || '';
-        var len = cleanText(value).length;
-        if (len > 0) results.push({ key: prefix + key, length: len });
-      }
-    }
-    try { scanStorage(localStorage, 'localStorage.'); } catch (e) {}
-    try { scanStorage(sessionStorage, 'sessionStorage.'); } catch (e) {}
-    return results.sort(function(a, b) { return b.length - a.length; }).slice(0, 10);
-  }
-
-  function extractFromStorageCandidates() {
-    var candidates = getStorageTextCandidates();
-    for (var i = 0; i < candidates.length; i++) {
-      if (candidates[i].length <= minLength) continue;
-      var parts = candidates[i].key.split('.');
-      var storageName = parts.shift();
-      var key = parts.join('.');
-      try {
-        var value = storageName === 'localStorage' ? localStorage.getItem(key) : sessionStorage.getItem(key);
-        if (value) return cleanText(value);
-      } catch (e) {}
-    }
-    return '';
-  }
-
-  function readQuotedJsString(raw) {
-    try {
-      return JSON.parse(raw);
-    } catch (e) {
-      try {
-        return Function('return ' + raw)();
-      } catch (err) {
-        return '';
-      }
-    }
-  }
-
-  function extractFromScripts() {
-    var scripts = Array.from(document.scripts || []);
-    for (var i = 0; i < scripts.length; i++) {
-      var text = scripts[i].textContent || '';
-      if (text.indexOf('__novelTTSText') === -1) continue;
-      var match = text.match(/__novelTTSText\\s*=\\s*("(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*')/);
-      if (match) {
-        var value = cleanText(readQuotedJsString(match[1]));
-        if (value.length > minLength) return value;
-      }
-    }
-    return '';
-  }
-
-  function getScriptHints() {
-    return Array.from(document.scripts || []).map(function(script, index) {
-      var text = script.textContent || '';
-      var hasNovelTTS = text.indexOf('__novelTTSText') !== -1;
-      var hasToken = text.indexOf('token') !== -1;
-      var hasNovelContent = text.indexOf('novel-content') !== -1;
-      if (!hasNovelTTS && !hasToken && !hasNovelContent) return null;
-      return {
-        index: index,
-        length: text.length,
-        hasNovelTTS: hasNovelTTS,
-        hasToken: hasToken,
-        hasNovelContent: hasNovelContent,
-        sample: text.substring(Math.max(0, Math.min(text.length - 1, text.indexOf('__novelTTSText')) - 80), Math.max(0, Math.min(text.length, text.indexOf('__novelTTSText') + 220)))
-      };
-    }).filter(Boolean).slice(0, 10);
-  }
-
-  function summarizeEl(el) {
-    if (!el) return null;
-    return {
-      tag: el.tagName || '',
-      id: el.id || '',
-      cls: el.getAttribute ? (el.getAttribute('class') || '') : '',
-      style: el.getAttribute ? ((el.getAttribute('style') || '').substring(0, 160)) : '',
-      textLen: cleanText(el.innerText || el.textContent).length,
-      html: el.outerHTML ? el.outerHTML.substring(0, 260) : ''
-    };
-  }
-
-  function getHostProbe() {
-    var host = getShadowHost();
-    if (!host) return null;
-    var parent = host.parentElement;
-    return {
-      host: summarizeEl(host),
-      parent: summarizeEl(parent),
-      previousSibling: summarizeEl(host.previousElementSibling),
-      nextSibling: summarizeEl(host.nextElementSibling),
-      parentChildren: parent ? Array.from(parent.children).slice(0, 12).map(summarizeEl) : []
-    };
-  }
-
-  function b64urlDecode(str) {
-    var pad = str.length % 4 === 0 ? '' : '='.repeat(4 - str.length % 4);
-    var bin = atob(str.replace(/-/g, '+').replace(/_/g, '/') + pad);
-    var bytes = new Uint8Array(bin.length);
-    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return bytes;
-  }
-
-  function b64urlEncode(bytes) {
-    var bin = '';
-    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-    return btoa(bin).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
-  }
-
-  async function hmacSign(secret, message) {
-    var enc = new TextEncoder();
-    var key = await crypto.subtle.importKey(
-      'raw',
-      enc.encode(secret),
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['sign']
-    );
-    var sig = await crypto.subtle.sign('HMAC', key, enc.encode(message));
-    return b64urlEncode(new Uint8Array(sig));
-  }
-
-  function xorDecrypt(payloadB64, token) {
-    var payload = b64urlDecode(payloadB64);
-    var xorKey = token.split('.')[0];
-    var key = new TextEncoder().encode(xorKey);
-    var result = new Uint8Array(payload.length);
-    for (var i = 0; i < payload.length; i++) {
-      result[i] = payload[i] ^ key[i % key.length];
-    }
-    return new TextDecoder('utf-8').decode(result);
-  }
-
-  function getCookie(name) {
-    var match = document.cookie.match(new RegExp('(?:^|;\\\\s*)' + name + '=([^;]*)'));
-    return match ? decodeURIComponent(match[1]) : null;
-  }
-
-  async function resetNvCookie() {
-    document.cookie = 'nv=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;';
-    await fetch('/api/nv-issue', { method: 'POST', credentials: 'same-origin' });
-  }
-
-  function getIdsFromUrl(url) {
-    var parts = String(url || '').split('/').filter(Boolean);
-    var idx = parts.indexOf('novel');
-    if (idx === -1 || !parts[idx + 1] || !parts[idx + 2]) return null;
-    return { novelId: parts[idx + 1], episodeId: parts[idx + 2] };
-  }
-
-  function getValidNonce(token) {
-    try {
-      var payload = token.split('.')[0];
-      var bytes = b64urlDecode(payload);
-      var decoded = new TextDecoder('utf-8').decode(bytes);
-      var tokenData = JSON.parse(decoded);
-      if (tokenData && tokenData.nonce) return tokenData.nonce;
-    } catch (e) {}
-    return b64urlEncode(crypto.getRandomValues(new Uint8Array(24)));
-  }
-
-  async function fetchNovelTextViaApi(isRetry) {
-    var ids = getIdsFromUrl(location.pathname);
-    if (!ids) return '';
-
-    var html = await fetch(location.href, { credentials: 'same-origin' }).then(function(r) { return r.text(); });
-    var tokenMatch = html.match(/\\\\?"token\\\\?":\\\\?"(eyJ[A-Za-z0-9_-]+[A-Za-z0-9_=.-]*)\\\\?"/);
-    if (!tokenMatch) throw new Error('token not found');
-
-    var token = tokenMatch[1];
-    var cookie = getCookie('nv');
-    if (!cookie) {
-      await resetNvCookie();
-      cookie = getCookie('nv');
-    }
-    if (!cookie) throw new Error('nv cookie not found');
-
-    var nonce = getValidNonce(token);
-    var proof = await hmacSign(cookie, token + '.' + nonce + '.' + navigator.userAgent);
-    var resp = await fetch('/api/novel-content', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: {
-        'content-type': 'application/json',
-        'x-novel-client': 'shadow-v2'
-      },
-      body: JSON.stringify({
-        novelId: ids.novelId,
-        episodeId: ids.episodeId,
-        token: token,
-        nonce: nonce,
-        proof: proof
-      })
-    });
-
-    if (!resp.ok) {
-      if (!isRetry) {
-        await resetNvCookie();
-        return fetchNovelTextViaApi(true);
-      }
-      var errText = '';
-      try {
-        errText = await resp.text();
-      } catch (e) {}
-      throw new Error('novel-content ' + resp.status + (errText ? ': ' + errText.substring(0, 180) : ''));
-    }
-    var data = await resp.json();
-    if (!data.ok || !data.payload) throw new Error('empty payload');
-
-    var text = xorDecrypt(data.payload, token);
-    if (text && text.charAt(0) === '%') text = decodeURIComponent(text);
-    return cleanText(text);
-  }
-
-  function getRoot(host) {
-    return host
-      ? (host.shadowRoot
-        || (window.__getNovelShadowRoot && window.__getNovelShadowRoot(host))
-        || null)
-      : null;
-  }
-
-  function isNovelRoot(root) {
-    if (!root) return false;
-    if (root.querySelector && root.querySelector('#novel_content, .novel-epub-rendered, .vw-bot-mini--novel')) return true;
-    var text = cleanText(root.innerText || root.textContent);
-    return text.length > minLength;
-  }
-
-  function countUsefulShadowRoots() {
-    var count = 0;
-    var all = document.querySelectorAll('body *');
-    for (var i = 0; i < all.length; i++) {
-      if (isNovelRoot(getRoot(all[i]))) count++;
-    }
-    return count;
-  }
-
-  function getDebugState() {
-    var host = getShadowHost();
-    var root = getRoot(host);
-    return {
-      hasNovelTTS: typeof window.__novelTTSText === 'string',
-      novelTTSLength: typeof window.__novelTTSText === 'string' ? cleanText(window.__novelTTSText).length : 0,
-      windowTextCandidates: getWindowTextCandidates(),
-      storageTextCandidates: getStorageTextCandidates(),
-      scriptHints: getScriptHints(),
-      networkLog: (window.__novelNetworkLog || []).slice(-20),
-      userAgent: navigator.userAgent,
-      hasNovelContent: !!document.querySelector('#novel_content'),
-      hasRendered: !!document.querySelector('.novel-epub-rendered'),
-      hasShadowHost: !!host,
-      hasShadowRoot: !!root,
-      usefulShadowRoots: countUsefulShadowRoots(),
-      hostTag: host ? host.tagName : '',
-      hostClass: host ? (host.getAttribute('class') || '') : '',
-      hostStyle: host ? ((host.getAttribute('style') || '').substring(0, 120)) : '',
-      rootTextLength: root ? cleanText(root.innerText || root.textContent).length : 0,
-      hostProbe: getHostProbe()
-    };
-  }
-
-  function extractFromShadow() {
-    var host = getShadowHost();
-    var root = getRoot(host);
-    if (!root) return '';
-
-    var paragraphs = Array.from(root.querySelectorAll('.novel-epub-rendered p, p'))
-      .map(function(p) { return cleanText(p.textContent); })
-      .filter(function(t) { return t.length > 0; });
-
-    if (paragraphs.length > 0) return paragraphs.join('\\n\\n');
-
-    var bodyEl = root.querySelector('.novel-epub-rendered, #novel_content');
-    if (bodyEl) return cleanText(bodyEl.innerText || bodyEl.textContent);
-
-    var tempDiv = document.createElement('div');
-    tempDiv.innerHTML = root.innerHTML;
-    tempDiv.querySelectorAll('script, style, nav, header, footer, aside, button, form').forEach(function(el) { el.remove(); });
-    return cleanText(tempDiv.innerText || tempDiv.textContent);
-  }
-
-  function extractFromRegularDom() {
-    var contentWrapper = document.querySelector('#novel_content, .novel-epub-rendered, .novel-content, .ep-content, #viewer, article, .reader-content, .content-wrap, [class*="content"], [class*="reader"], [class*="viewer"]');
-    if (!contentWrapper) return '';
-
-    var pTags = contentWrapper.querySelectorAll ? contentWrapper.querySelectorAll('p') : [];
-    if (pTags.length > 0) {
-      var pText = Array.from(pTags)
-        .map(function(p) { return cleanText(p.textContent); })
-        .filter(function(t) { return t.length > 0; })
-        .join('\\n\\n');
-      if (pText.length > minLength) return pText;
+    // 3순위: 0.6초(3회 반복)가 지나도 텍스트가 안 보이면 지체 없이 API 강제 호출 (기존 2.5초 강제 대기 제거)
+    if (checkCount === 3 && typeof fetchNovelTextViaApi === 'function') {
+      fetchNovelTextViaApi()
+        .then(function(resText) {
+          if (resText && resText.length > minLength) sendReader(resText);
+        })
+        .catch(function(e) {
+           // Fallback 실패 시 조용히 무시하고 루프 계속
+        });
     }
 
-    var results = []; 
-    var ignoreTags = ['script', 'style', 'nav', 'header', 'footer', 'aside', 'button', 'form']; 
-    function collect(root) { 
-      if (!root) return; 
-      var nodes = root.childNodes; 
-      for (var i = 0; i < nodes.length; i++) { 
-        var node = nodes[i]; 
-        if (node.nodeType === Node.TEXT_NODE) { 
-          var t = cleanText(node.textContent); 
-          if (t.length > 0) results.push(t); 
-        } else if (node.nodeType === Node.ELEMENT_NODE) { 
-          var tag = node.tagName.toLowerCase(); 
-          if (ignoreTags.indexOf(tag) !== -1) continue;
-          var cls = node.getAttribute ? (node.getAttribute('class') || '') : '';
-          if (cls.indexOf('novel-font-size') !== -1) continue;
-          collect(node); 
-          if (node.shadowRoot) collect(node.shadowRoot); 
-        } 
-      } 
+    // 타임아웃 처리
+    if (checkCount >= maxChecks) {
+      sendReader(''); 
     }
-
-    collect(contentWrapper);
-    return cleanText(results.filter(function(t) {
-      if (t.length <= 1) return false;
-      if (/^\\d+px$/.test(t)) return false;
-      if (['글자', 'px', '설정', '목록', '테마', '폰트', '크기', '배경', '색상'].some(function(w) { return t.indexOf(w) !== -1; })) return false;
-      return true;
-    }).join('\\n\\n'));
-  }
-
-  var timer = setInterval(function() { 
-    // 디버그: 렌더링 후 실제 DOM 구조 확인
-    if (checkCount === 3) {
-      window.ReactNativeWebView.postMessage(JSON.stringify({
-        type: 'debug',
-        html: JSON.stringify(getDebugState())
-      }));
-    } 
-
-    var finalContent = extractFromNovelTTS() || extractFromWindowTextCandidates() || extractFromStorageCandidates() || extractFromScripts() || extractFromShadow() || extractFromRegularDom();
-    if (finalContent.length > minLength) {
-      sendReader(finalContent);
-    } else if (checkCount > maxChecks) {
-      window.ReactNativeWebView.postMessage(JSON.stringify({
-        type: 'debug',
-        html: JSON.stringify(Object.assign({ timeout: true }, getDebugState()))
-      }));
-      sendReader(finalContent);
-    }
-    checkCount++; 
-  }, 500); 
-
-  setTimeout(function() {
-    if (sent) return;
-    if (!window.__enableNovelApiFallback) return;
-    fetchNovelTextViaApi()
-      .then(function(text) {
-        if (text && text.length > minLength) sendReader(text);
-      })
-      .catch(function(e) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({
-          type: 'debug',
-          html: JSON.stringify(Object.assign({ apiFallbackError: e.message }, getDebugState()))
-        }));
-      });
-  }, 2500);
-})(); 
+  }, 200);
+})();
 true;
-`
+`;
 
 const buildFilterParams = (
   genreStates: Record<string, FilterState>,
