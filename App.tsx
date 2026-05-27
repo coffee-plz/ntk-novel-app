@@ -660,36 +660,35 @@ export default function App() {
 
   const domainKey = baseDomain.replace(/^https?:\/\//, '');
 
-  // 🚨 1순위: 클라우드플레어 인증 감지 (최우선 방어막)
-  // __cf_chl_ 파라미터는 클라우드플레어가 인증 중에 쓰는 토큰 주소이므로 이것도 챌린지로 취급!
+  // 1순위: 클라우드플레어 인증 감지
   const isChallenge = navState.title?.includes('Just a moment') || 
                       navState.url.includes('challenges.cloudflare.com') || 
-                      navState.url.includes('__cf_chl_') || 
-                      (navState.loading && navState.title === '');
+                      navState.url.includes('__cf_chl_');
 
+  // 🚨 [핵심 수정] 기존에 있던 setShowChallenge(isChallenge)를 완전히 지우고 아래 조건문만 남깁니다!
   if (isChallenge) {
     console.warn("🛡️ 클라우드플레어 봇 감지! 바텀 시트를 엽니다.");
-    // 💡 [핵심 수정] 무조건 열기만 하고 여기서 강제로 false로 끄지 않음! (유저가 직접 '완료' 눌러야 닫힘)
-    // (혹시 모달 제어 상태 변수 이름이 modalStep이면 setModalStep('auth')로 수정해 줘)
+    
+    // 무조건 'true(열기)'만 호출합니다. 여기서 false를 호출하는 로직은 절대 없어야 합니다.
     setShowChallenge(true); 
-    return; // 💥 인증 중에는 아래의 튕김 복구나 파싱 스크립트가 절대 개입하지 못하도록 여기서 차단!
+    
+    return; // 인증 중일 때는 다른 파싱 로직이 돌지 않도록 차단
   }
 
-  // 🚨 2순위: 서버 속도 제한(Rate Limiting) 튕김 자동 복구
-  // 클라우드플레어 인증 중이 아닐 때만 작동하도록 안전장치 추가
+  // 2순위: 너무 빠른 요청(매크로 오인) 튕김 자동 복구 로직 (기존 코드 유지)
   const isKickedOut = navState.url.includes('need_unlock=1') || 
                       navState.url === `${baseDomain}/` || 
                       navState.url === baseDomain;
 
   if (isKickedOut && readerUrlRef.current && (step === 'reader' || step === 'loading')) {
-    console.warn("⚠️ 너무 빠른 요청으로 튕김 감지! 0.5초 대기 후 원래 회차로 자동 재진입합니다.");
+    console.warn("⚠️ 튕김 감지! 자동 재진입합니다.");
     setTimeout(() => {
       webviewRef.current?.injectJavaScript(`window.location.href = '${readerUrlRef.current}'; true;`);
     }, 500);
     return;
   }
 
-  // --- 3순위: 이하 기존 정상 작동 파싱 로직 유지 ---
+  // --- (이하 기존 파싱 로직 정상 유지) ---
   if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes(domainKey)) {
     fetchedRef.current = true;
     if (novelStatus !== 'favorites') {
