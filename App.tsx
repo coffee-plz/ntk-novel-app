@@ -694,6 +694,7 @@ export default function App() {
 
   const [readerFontSize, setReaderFontSize] = useState(17)
   const [viewMode, setViewMode] = useState<'list' | 'thumbnail'>('list')
+  const [favSort, setFavSort] = useState<'added' | 'title' | 'unread'>('added') // 라이브러리 정렬
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({})
   const [showEpMenu, setShowEpMenu] = useState(false)
   const [isRefreshing, setIsRefreshing] = useState(false)
@@ -926,7 +927,7 @@ export default function App() {
 
   const saveReadHistory = async (novelId: string, episode: Episode, novelTitle?: string) => {
     try {
-      const entry = novelTitle ? { ...episode, novelTitle } : episode
+      const entry = novelTitle ? { ...episode, novelTitle, readAt: Date.now() } : { ...episode, readAt: Date.now() }
       const newHistory = { ...readHistory, [novelId]: entry }
       setReadHistory(newHistory)
       await AsyncStorage.setItem('novelReadHistory', JSON.stringify(newHistory))
@@ -1136,13 +1137,19 @@ export default function App() {
   const totalActiveFilterCount = activeGenreCount + activePlatformCount + activeTagCount
 
   const displayNovels = novelStatus === 'favorites'
-    ? favorites
+    ? [...favorites].sort((a, b) => {
+        if (favSort === 'title') return a.title.localeCompare(b.title)
+        if (favSort === 'unread') return (unreadCounts[b.id] || 0) - (unreadCounts[a.id] || 0)
+        return 0 // 'added': 추가순 유지
+      })
     : novelStatus === 'history'
-    ? Object.entries(readHistory).map(([novelId, ep]) => {
-        const found = favorites.find(f => f.id === novelId)
-        const title = found?.title || (ep as any).novelTitle || novelId
-        return found || { id: novelId, title, author: '', status: '', episodeCount: 0, genre: '', thumbnailUrl: '', platform: '', paid: '' }
-      }).filter(Boolean)
+    ? Object.entries(readHistory)
+        .sort((a, b) => ((b[1] as any).readAt || 0) - ((a[1] as any).readAt || 0))
+        .map(([novelId, ep]) => {
+          const found = favorites.find(f => f.id === novelId)
+          const title = found?.title || (ep as any).novelTitle || novelId
+          return found || { id: novelId, title, author: '', status: '', episodeCount: 0, genre: '', thumbnailUrl: '', platform: '', paid: '' }
+        }).filter(Boolean)
     : novels
 
   const isReaderWebViewActive = !!readerUrlRef.current && step === 'loading'
@@ -1704,6 +1711,26 @@ export default function App() {
                 </TouchableOpacity>
               ))}
             </ScrollView>
+
+            {novelStatus === 'favorites' && (
+              <View style={[styles.sortBarRow, isDarkMode && styles.sortBarRowDark]}>
+                {[
+                  { label: '추가순', value: 'added' },
+                  { label: '제목순', value: 'title' },
+                  { label: '안읽은순', value: 'unread' },
+                ].map(s => (
+                  <TouchableOpacity
+                    key={s.value}
+                    style={[styles.sortBtn, favSort === s.value && styles.sortBtnActive, isDarkMode && favSort !== s.value && styles.btnDarkGrey]}
+                    onPress={() => setFavSort(s.value as any)}
+                  >
+                    <Text style={[styles.sortBtnText, favSort === s.value && styles.sortBtnTextActive, isDarkMode && favSort !== s.value && styles.textDark]}>
+                      {s.label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
 
             {novelStatus !== 'favorites' && novelStatus !== 'history' && (
               <View style={[styles.sortBarRow, isDarkMode && styles.sortBarRowDark]}>
