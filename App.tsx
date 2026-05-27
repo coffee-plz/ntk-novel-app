@@ -656,30 +656,53 @@ export default function App() {
   }
 
   const onNavigationStateChange = (navState: any) => {
-    const isChallenge = navState.title?.includes('Just a moment') || navState.url.includes('challenges.cloudflare.com') || (navState.loading && navState.title === '');
-    setShowChallenge(isChallenge)
-    
-    // 인증 패널이 열려있는 동안은 자동 전환하지 않음
-    if (step === 'auth') return
+  console.log(`[웹뷰 이동 감지] 현재 URL: ${navState.url}, 타이틀: ${navState.title}`);
 
-    const domainKey = baseDomain.replace(/^https?:\/\//, '')
+  const domainKey = baseDomain.replace(/^https?:\/\//, '');
 
-    // 본문 로딩 중일 때는 novels fetch만 건너뛰고, 본문 추출은 계속 수행
-    if (!readerUrlRef.current) {
-      if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes(domainKey)) {
-        fetchedRef.current = true
-        if (novelStatus !== 'favorites') {
-          webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery))
-        } else {
-          setStep('list')
-        }
-      }
-    }
+  // 🚨 1순위: 클라우드플레어 인증 감지 (최우선 방어막)
+  // __cf_chl_ 파라미터는 클라우드플레어가 인증 중에 쓰는 토큰 주소이므로 이것도 챌린지로 취급!
+  const isChallenge = navState.title?.includes('Just a moment') || 
+                      navState.url.includes('challenges.cloudflare.com') || 
+                      navState.url.includes('__cf_chl_') || 
+                      (navState.loading && navState.title === '');
 
-    if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5) {
-      webviewRef.current?.injectJavaScript(EXTRACT_OPENED_SHADOW_JS);
+  if (isChallenge) {
+    console.warn("🛡️ 클라우드플레어 봇 감지! 바텀 시트를 엽니다.");
+    // 💡 [핵심 수정] 무조건 열기만 하고 여기서 강제로 false로 끄지 않음! (유저가 직접 '완료' 눌러야 닫힘)
+    // (혹시 모달 제어 상태 변수 이름이 modalStep이면 setModalStep('auth')로 수정해 줘)
+    setShowChallenge(true); 
+    return; // 💥 인증 중에는 아래의 튕김 복구나 파싱 스크립트가 절대 개입하지 못하도록 여기서 차단!
+  }
+
+  // 🚨 2순위: 서버 속도 제한(Rate Limiting) 튕김 자동 복구
+  // 클라우드플레어 인증 중이 아닐 때만 작동하도록 안전장치 추가
+  const isKickedOut = navState.url.includes('need_unlock=1') || 
+                      navState.url === `${baseDomain}/` || 
+                      navState.url === baseDomain;
+
+  if (isKickedOut && readerUrlRef.current && (step === 'reader' || step === 'loading')) {
+    console.warn("⚠️ 너무 빠른 요청으로 튕김 감지! 0.5초 대기 후 원래 회차로 자동 재진입합니다.");
+    setTimeout(() => {
+      webviewRef.current?.injectJavaScript(`window.location.href = '${readerUrlRef.current}'; true;`);
+    }, 500);
+    return;
+  }
+
+  // --- 3순위: 이하 기존 정상 작동 파싱 로직 유지 ---
+  if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes(domainKey)) {
+    fetchedRef.current = true;
+    if (novelStatus !== 'favorites') {
+      webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery));
+    } else {
+      setStep('list');
     }
   }
+
+  if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5) {
+    webviewRef.current?.injectJavaScript(EXTRACT_OPENED_SHADOW_JS);
+  }
+}
 
   const loadMoreNovels = () => {
     if (novelStatus === 'favorites' || isMoreLoading || !hasMore || step !== 'list') return
