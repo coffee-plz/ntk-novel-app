@@ -66,8 +66,14 @@ true;
 
 const EXTRACT_OPENED_SHADOW_JS = `
 (function() {
+  // 🚨 1차 자폭 스위치: 영어뿐만 아니라 '보안 인증'이라는 한국어 타이틀도 완벽 차단!
+  if (document.title.includes('Just a moment') || document.title.includes('보안 인증') || window.location.href.includes('cloudflare') || window.location.href.includes('__cf_chl_')) {
+    console.log("방어막 작동: 클라우드플레어 감지됨. 수집 스크립트 자폭!");
+    return;
+  }
+
   var checkCount = 0;
-  var maxChecks = 50; // 최대 10초 대기 (200ms * 50)
+  var maxChecks = 50; // 최대 10초 대기
   var sent = false;
   var minLength = 100;
 
@@ -85,35 +91,23 @@ const EXTRACT_OPENED_SHADOW_JS = `
     }));
   }
 
-  // 매 200ms마다 가장 가벼운 타겟만 찌름 (기존 500ms에서 단축, 무거운 스토리지 검색 제거)
   var timer = setInterval(function() {
+    // 🚨 2차 자폭 스위치
+    if (document.title.includes('Just a moment') || document.title.includes('보안 인증') || window.location.href.includes('cloudflare') || window.location.href.includes('__cf_chl_')) {
+      clearInterval(timer);
+      return;
+    }
+
     checkCount++;
-    
-    // 1순위: 가장 빠르고 확실한 윈도우 변수 타겟팅
     if (typeof window.__novelTTSText === 'string') {
       var text = cleanText(window.__novelTTSText);
       if (text.length > minLength) return sendReader(text);
     }
-
-    // 2순위: 렌더링된 요소 직접 확인 (가벼운 DOM 탐색)
     var content = document.querySelector('#novel_content, .novel-epub-rendered');
     if (content) {
       var domText = cleanText(content.innerText || content.textContent);
       if (domText.length > minLength) return sendReader(domText);
     }
-
-    // 3순위: 0.6초(3회 반복)가 지나도 텍스트가 안 보이면 지체 없이 API 강제 호출 (기존 2.5초 강제 대기 제거)
-    if (checkCount === 3 && typeof fetchNovelTextViaApi === 'function') {
-      fetchNovelTextViaApi()
-        .then(function(resText) {
-          if (resText && resText.length > minLength) sendReader(resText);
-        })
-        .catch(function(e) {
-           // Fallback 실패 시 조용히 무시하고 루프 계속
-        });
-    }
-
-    // 타임아웃 처리
     if (checkCount >= maxChecks) {
       sendReader(''); 
     }
@@ -656,55 +650,55 @@ export default function App() {
   }
 
   const onNavigationStateChange = (navState: any) => {
-    console.log(`[웹뷰 이동 감지] 현재 URL: ${navState.url}, 타이틀: ${navState.title}`);
-    
-    const domainKey = baseDomain.replace(/^https?:\/\//, '');
+  console.log(`[웹뷰 이동 감지] 현재 URL: ${navState.url}, 타이틀: ${navState.title}`);
+  
+  const domainKey = baseDomain.replace(/^https?:\/\//, '');
 
-    // 1. 오인식을 유발하는 불안정한 로딩 조건 삭제 및 클라우드플레어 전용 토큰 주소 추가
-    const isChallenge = navState.title?.includes('Just a moment') ||
-                        navState.url.includes('challenges.cloudflare.com') ||
-                        navState.url.includes('__cf_chl_');
+  // 🚨 1. 한국어 클라우드플레어 타이틀('보안 인증') 완벽 감지
+  const isChallenge = navState.title?.includes('Just a moment') || 
+                      navState.title?.includes('보안 인증') || // 👈 한국어 지원 추가!
+                      navState.url.includes('challenges.cloudflare.com') ||
+                      navState.url.includes('__cf_chl_');
 
-    // 🚨 핵심 수정 1: 인증 화면을 감지했다면 슬라이드를 열고, "여기서 즉시 멈춰야" 합니다!
-    if (isChallenge) {
-      setShowChallenge(true);
-      return; // 👈 [추가됨] 이게 없으면 아래 파싱 로직으로 줄줄 흘러가서 슬라이드를 강제로 닫아버립니다.
-    }
+  // 감지되면 바텀 시트를 엽니다.
+  if (isChallenge) {
+    console.warn("🛡️ 클라우드플레어 봇 감지! 바텀 시트를 엽니다.");
+    setShowChallenge(true);
+    return; // 💥 최우선 방어: 여기서 무조건 끊어내서 아래쪽 코드 실행 차단!
+  }
 
-    // 🚨 핵심 수정 2: 슬라이드가 열려있는(인증 중인) 상태라면, 
-    // 중간에 엉뚱한 주소로 튕겨도 절대 반응하지 않게 원천 차단!
-    if (step === 'auth' || showChallenge) {
-      return; // 👈 [추가됨] 유저가 직접 '완료' 버튼을 누르기 전까지는 파싱 로직이 절대 개입하지 못합니다.
-    }
+  // 🚨 2. 바텀 시트가 이미 열려있을 때(인증 중일 때)는 자동 재시도 로직이 절대 발동하지 못하게 철벽 방어
+  if (showChallenge || step === 'auth') {
+    return; 
+  }
 
-    // 2순위: 다음 화 연타 시 매크로 오인 튕김 방어 (자동 재시도)
-    const isKickedOut = navState.url.includes('need_unlock=1') || 
-                        navState.url === `${baseDomain}/` || 
-                        navState.url === baseDomain;
+  // 3. 매크로 튕김 방어 (자동 재시도) - 🚨 인증 중이 아닐 때만 안전하게 작동
+  const isKickedOut = navState.url.includes('need_unlock=1') || 
+                      navState.url === `${baseDomain}/` || 
+                      navState.url === baseDomain;
 
-    if (isKickedOut && readerUrlRef.current && (step === 'reader' || step === 'loading')) {
-      console.warn("⚠️ 너무 빠른 요청으로 튕김 감지! 0.5초 대기 후 원래 회차로 자동 재진입합니다.");
-      setTimeout(() => {
-        webviewRef.current?.injectJavaScript(`window.location.href = '${readerUrlRef.current}'; true;`);
-      }, 500);
-      return;
-    }
+  if (isKickedOut && readerUrlRef.current && (step === 'reader' || step === 'loading')) {
+    console.warn("⚠️ 너무 빠른 요청으로 튕김 감지! 자동 재진입합니다.");
+    setTimeout(() => {
+      webviewRef.current?.injectJavaScript(`window.location.href = '${readerUrlRef.current}'; true;`);
+    }, 500);
+    return;
+  }
 
-    // --- 3순위: 이하 다이어트 버전 파싱 로직 정상 유지 ---
-    // (이제 슬라이드가 열려있을 땐 이 구역까지 코드가 도달하지 못하므로 안전합니다!)
-    if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes(domainKey)) {
-      fetchedRef.current = true;
-      if (novelStatus !== 'favorites') {
-        webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery));
-      } else {
-        setStep('list'); // <- 기존에 슬라이드를 끌어내리던 진짜 범인
-      }
-    }
-
-    if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5) {
-      webviewRef.current?.injectJavaScript(EXTRACT_OPENED_SHADOW_JS);
+  // --- 4. 이하 정상 파싱 로직 ---
+  if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes(domainKey)) {
+    fetchedRef.current = true;
+    if (novelStatus !== 'favorites') {
+      webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery));
+    } else {
+      setStep('list');
     }
   }
+
+  if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5) {
+    webviewRef.current?.injectJavaScript(EXTRACT_OPENED_SHADOW_JS);
+  }
+}
 
   const loadMoreNovels = () => {
     if (novelStatus === 'favorites' || isMoreLoading || !hasMore || step !== 'list') return
