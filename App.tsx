@@ -656,49 +656,55 @@ export default function App() {
   }
 
   const onNavigationStateChange = (navState: any) => {
-  console.log(`[웹뷰 이동 감지] 현재 URL: ${navState.url}, 타이틀: ${navState.title}`);
+    console.log(`[웹뷰 이동 감지] 현재 URL: ${navState.url}, 타이틀: ${navState.title}`);
+    
+    const domainKey = baseDomain.replace(/^https?:\/\//, '');
 
-  const domainKey = baseDomain.replace(/^https?:\/\//, '');
+    // 1. 오인식을 유발하는 불안정한 로딩 조건 삭제 및 클라우드플레어 전용 토큰 주소 추가
+    const isChallenge = navState.title?.includes('Just a moment') ||
+                        navState.url.includes('challenges.cloudflare.com') ||
+                        navState.url.includes('__cf_chl_');
 
-  // 🚨 1순위: 클라우드플레어 인증 감지 (절대 혼자 닫히지 않음!)
-  // 로딩 중(loading) 체크 조건을 빼서 오인식을 막고, 감지 시 무조건 true만 호출해!
-  const isChallenge = navState.title?.includes('Just a moment') || 
-                      navState.url.includes('challenges.cloudflare.com') || 
-                      navState.url.includes('__cf_chl_');
+    // 🚨 핵심 수정 1: 인증 화면을 감지했다면 슬라이드를 열고, "여기서 즉시 멈춰야" 합니다!
+    if (isChallenge) {
+      setShowChallenge(true);
+      return; // 👈 [추가됨] 이게 없으면 아래 파싱 로직으로 줄줄 흘러가서 슬라이드를 강제로 닫아버립니다.
+    }
 
-  if (isChallenge) {
-    console.warn("🛡️ 클라우드플레어 봇 감지! 바텀 시트를 엽니다.");
-    setShowChallenge(true); // 👈 여기서 false로 바꾸는 코드는 절대 없어야 해!
-    return; // 인증 중일 땐 파싱 스크립트가 방해하지 못하게 여기서 차단
-  }
+    // 🚨 핵심 수정 2: 슬라이드가 열려있는(인증 중인) 상태라면, 
+    // 중간에 엉뚱한 주소로 튕겨도 절대 반응하지 않게 원천 차단!
+    if (step === 'auth' || showChallenge) {
+      return; // 👈 [추가됨] 유저가 직접 '완료' 버튼을 누르기 전까지는 파싱 로직이 절대 개입하지 못합니다.
+    }
 
-  // 🚨 2순위: 다음 화 연타 시 매크로 오인 튕김 방어 (자동 재시도)
-  const isKickedOut = navState.url.includes('need_unlock=1') || 
-                      navState.url === `${baseDomain}/` || 
-                      navState.url === baseDomain;
+    // 2순위: 다음 화 연타 시 매크로 오인 튕김 방어 (자동 재시도)
+    const isKickedOut = navState.url.includes('need_unlock=1') || 
+                        navState.url === `${baseDomain}/` || 
+                        navState.url === baseDomain;
 
-  if (isKickedOut && readerUrlRef.current && (step === 'reader' || step === 'loading')) {
-    console.warn("⚠️ 너무 빠른 요청으로 튕김 감지! 0.5초 대기 후 원래 회차로 자동 재진입합니다.");
-    setTimeout(() => {
-      webviewRef.current?.injectJavaScript(`window.location.href = '${readerUrlRef.current}'; true;`);
-    }, 500);
-    return;
-  }
+    if (isKickedOut && readerUrlRef.current && (step === 'reader' || step === 'loading')) {
+      console.warn("⚠️ 너무 빠른 요청으로 튕김 감지! 0.5초 대기 후 원래 회차로 자동 재진입합니다.");
+      setTimeout(() => {
+        webviewRef.current?.injectJavaScript(`window.location.href = '${readerUrlRef.current}'; true;`);
+      }, 500);
+      return;
+    }
 
-  // --- 3순위: 다이어트 버전 파싱 로직 정상 유지 ---
-  if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes(domainKey)) {
-    fetchedRef.current = true;
-    if (novelStatus !== 'favorites') {
-      webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery));
-    } else {
-      setStep('list');
+    // --- 3순위: 이하 다이어트 버전 파싱 로직 정상 유지 ---
+    // (이제 슬라이드가 열려있을 땐 이 구역까지 코드가 도달하지 못하므로 안전합니다!)
+    if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes(domainKey)) {
+      fetchedRef.current = true;
+      if (novelStatus !== 'favorites') {
+        webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery));
+      } else {
+        setStep('list'); // <- 기존에 슬라이드를 끌어내리던 진짜 범인
+      }
+    }
+
+    if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5) {
+      webviewRef.current?.injectJavaScript(EXTRACT_OPENED_SHADOW_JS);
     }
   }
-
-  if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5) {
-    webviewRef.current?.injectJavaScript(EXTRACT_OPENED_SHADOW_JS);
-  }
-}
 
   const loadMoreNovels = () => {
     if (novelStatus === 'favorites' || isMoreLoading || !hasMore || step !== 'list') return
