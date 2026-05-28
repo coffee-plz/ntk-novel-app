@@ -66,14 +66,8 @@ true;
 
 const EXTRACT_OPENED_SHADOW_JS = `
 (function() {
-  // 🚨 1차 자폭 스위치: 영어뿐만 아니라 '보안 인증'이라는 한국어 타이틀도 완벽 차단!
-  if (document.title.includes('Just a moment') || document.title.includes('보안 인증') || window.location.href.includes('cloudflare') || window.location.href.includes('__cf_chl_')) {
-    console.log("방어막 작동: 클라우드플레어 감지됨. 수집 스크립트 자폭!");
-    return;
-  }
-
   var checkCount = 0;
-  var maxChecks = 50; // 최대 10초 대기
+  var maxChecks = 50; // 최대 10초 대기 (200ms * 50)
   var sent = false;
   var minLength = 100;
 
@@ -91,23 +85,35 @@ const EXTRACT_OPENED_SHADOW_JS = `
     }));
   }
 
+  // 매 200ms마다 가장 가벼운 타겟만 찌름 (기존 500ms에서 단축, 무거운 스토리지 검색 제거)
   var timer = setInterval(function() {
-    // 🚨 2차 자폭 스위치
-    if (document.title.includes('Just a moment') || document.title.includes('보안 인증') || window.location.href.includes('cloudflare') || window.location.href.includes('__cf_chl_')) {
-      clearInterval(timer);
-      return;
-    }
-
     checkCount++;
+    
+    // 1순위: 가장 빠르고 확실한 윈도우 변수 타겟팅
     if (typeof window.__novelTTSText === 'string') {
       var text = cleanText(window.__novelTTSText);
       if (text.length > minLength) return sendReader(text);
     }
+
+    // 2순위: 렌더링된 요소 직접 확인 (가벼운 DOM 탐색)
     var content = document.querySelector('#novel_content, .novel-epub-rendered');
     if (content) {
       var domText = cleanText(content.innerText || content.textContent);
       if (domText.length > minLength) return sendReader(domText);
     }
+
+    // 3순위: 0.6초(3회 반복)가 지나도 텍스트가 안 보이면 지체 없이 API 강제 호출 (기존 2.5초 강제 대기 제거)
+    if (checkCount === 3 && typeof fetchNovelTextViaApi === 'function') {
+      fetchNovelTextViaApi()
+        .then(function(resText) {
+          if (resText && resText.length > minLength) sendReader(resText);
+        })
+        .catch(function(e) {
+           // Fallback 실패 시 조용히 무시하고 루프 계속
+        });
+    }
+
+    // 타임아웃 처리
     if (checkCount >= maxChecks) {
       sendReader(''); 
     }
@@ -650,55 +656,30 @@ export default function App() {
   }
 
   const onNavigationStateChange = (navState: any) => {
-  console.log(`[웹뷰 이동 감지] 현재 URL: ${navState.url}, 타이틀: ${navState.title}`);
-  
-  const domainKey = baseDomain.replace(/^https?:\/\//, '');
+    const isChallenge = navState.title?.includes('Just a moment') || navState.url.includes('challenges.cloudflare.com') || (navState.loading && navState.title === '');
+    setShowChallenge(isChallenge)
+    
+    // 인증 패널이 열려있는 동안은 자동 전환하지 않음
+    if (step === 'auth') return
 
-  // 🚨 1. 한국어 클라우드플레어 타이틀('보안 인증') 완벽 감지
-  const isChallenge = navState.title?.includes('Just a moment') || 
-                      navState.title?.includes('보안 인증') || // 👈 한국어 지원 추가!
-                      navState.url.includes('challenges.cloudflare.com') ||
-                      navState.url.includes('__cf_chl_');
+    const domainKey = baseDomain.replace(/^https?:\/\//, '')
 
-  // 감지되면 바텀 시트를 엽니다.
-  if (isChallenge) {
-    console.warn("🛡️ 클라우드플레어 봇 감지! 바텀 시트를 엽니다.");
-    setShowChallenge(true);
-    return; // 💥 최우선 방어: 여기서 무조건 끊어내서 아래쪽 코드 실행 차단!
-  }
+    // 본문 로딩 중일 때는 novels fetch만 건너뛰고, 본문 추출은 계속 수행
+    if (!readerUrlRef.current) {
+      if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes(domainKey)) {
+        fetchedRef.current = true
+        if (novelStatus !== 'favorites') {
+          webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery))
+        } else {
+          setStep('list')
+        }
+      }
+    }
 
-  // 🚨 2. 바텀 시트가 이미 열려있을 때(인증 중일 때)는 자동 재시도 로직이 절대 발동하지 못하게 철벽 방어
-  if (showChallenge || step === 'auth') {
-    return; 
-  }
-
-  // 3. 매크로 튕김 방어 (자동 재시도) - 🚨 인증 중이 아닐 때만 안전하게 작동
-  const isKickedOut = navState.url.includes('need_unlock=1') || 
-                      navState.url === `${baseDomain}/` || 
-                      navState.url === baseDomain;
-
-  if (isKickedOut && readerUrlRef.current && (step === 'reader' || step === 'loading')) {
-    console.warn("⚠️ 너무 빠른 요청으로 튕김 감지! 자동 재진입합니다.");
-    setTimeout(() => {
-      webviewRef.current?.injectJavaScript(`window.location.href = '${readerUrlRef.current}'; true;`);
-    }, 500);
-    return;
-  }
-
-  // --- 4. 이하 정상 파싱 로직 ---
-  if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes(domainKey)) {
-    fetchedRef.current = true;
-    if (novelStatus !== 'favorites') {
-      webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery));
-    } else {
-      setStep('list');
+    if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5) {
+      webviewRef.current?.injectJavaScript(EXTRACT_OPENED_SHADOW_JS);
     }
   }
-
-  if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5) {
-    webviewRef.current?.injectJavaScript(EXTRACT_OPENED_SHADOW_JS);
-  }
-}
 
   const loadMoreNovels = () => {
     if (novelStatus === 'favorites' || isMoreLoading || !hasMore || step !== 'list') return
@@ -1552,51 +1533,9 @@ export default function App() {
           </View>
         )}
       </View>
-    <Modal
-        visible={showChallenge}
-        animationType="slide"
-        transparent={true}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={[styles.authPanel, isDarkMode && styles.authPanelDark]}>
-            
-            {/* 유저가 직접 누르는 '수동 닫기' 헤더 영역 */}
-            <View style={[styles.authPanelHandle, isDarkMode && styles.authPanelHandleDark]}>
-              <Text style={[styles.authPanelTitle, isDarkMode && styles.textDark]}>
-                체크박스를 누른 후 완료해주세요
-              </Text>
-              
-              {/* 이 버튼을 눌러야만 모달이 닫힘! */}
-              <TouchableOpacity 
-                style={styles.authPanelCloseBtn} 
-                onPress={() => setShowChallenge(false)} 
-              >
-                <Text style={styles.authPanelCloseBtnText}>인증 완료 및 닫기</Text>
-              </TouchableOpacity>
-            </View>
-            
-            {/* 백그라운드 상주 웹뷰 (이 웹뷰가 평소엔 숨어있다가 모달 열릴 때 나타남) */}
-            <WebView
-              ref={webviewRef}
-              source={{ uri: readerUrlRef.current && step === 'loading' ? readerUrlRef.current : `${baseDomain}/novel` }}
-              style={styles.webview}
-              javaScriptEnabled={true}
-              domStorageEnabled={true}
-              sharedCookiesEnabled={true}
-              thirdPartyCookiesEnabled={true}
-              onNavigationStateChange={onNavigationStateChange}
-              onMessage={onMessage}
-              injectedJavaScriptBeforeContentLoaded={
-                readerUrlRef.current && step === 'loading' ? INJECTED_BEFORE_CONTENT : undefined
-              }
-            />
-          </View>
-        </View>
-      </Modal>
-
     </SafeAreaView>
-  );
-} // App 함수 끝
+  )
+}
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#fff' },
