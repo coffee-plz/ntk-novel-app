@@ -1,6 +1,6 @@
 import { StatusBar } from 'expo-status-bar'
 import * as Clipboard from 'expo-clipboard'
-import * as FileSystem from 'expo-file-system'
+import * as FileSystem from 'expo-file-system/legacy'
 import * as Sharing from 'expo-sharing'
 import { StyleSheet, View, Text, FlatList, TouchableOpacity, ActivityIndicator, ScrollView, SafeAreaView, Modal, TextInput, Alert, Dimensions, Animated, Image } from 'react-native'
 import { WebView } from 'react-native-webview'
@@ -1033,25 +1033,31 @@ export default function App() {
                         }
                       },
                       {
-                        text: '📄 TXT 파일로 저장',
-                        onPress: async () => {
-                          try {
-                            const fileName = `${selectedNovel?.title}_${selectedEpisode.num}.txt`
-                              .replace(/[\\/:*?"<>|]/g, '_')
-                            const fs = FileSystem as any
-                            const filePath = `${fs.cacheDirectory}${fileName}`
-                            await fs.writeAsStringAsync(filePath, readerText, { encoding: 'utf8' })
-                            const canShare = await Sharing.isAvailableAsync()
-                            if (canShare) {
-                              await Sharing.shareAsync(filePath, { mimeType: 'text/plain', dialogTitle: fileName })
-                            } else {
-                              Alert.alert('오류', '파일 공유를 지원하지 않는 기기입니다.')
-                            }
-                          } catch (e) {
-                            Alert.alert('오류', '파일 저장에 실패했습니다.')
-                          }
-                        }
-                      },
+  text: '📄 TXT 파일로 저장',
+  onPress: async () => {
+    try {
+      const fileName = `${selectedNovel?.title}_${selectedEpisode.num}.txt`
+        .replace(/[\\/:*?"<>|]/g, '_')
+      
+      // FileSystem 타입 문제 우회: 직접 경로 문자열로 접근
+      const cache = (FileSystem as any).cacheDirectory as string
+      const filePath = cache + fileName
+      
+      await (FileSystem as any).writeAsStringAsync(filePath, readerText, {
+        encoding: 'utf8'
+      })
+      
+      const canShare = await Sharing.isAvailableAsync()
+      if (canShare) {
+        await Sharing.shareAsync(filePath, { mimeType: 'text/plain', dialogTitle: fileName })
+      } else {
+        Alert.alert('오류', '파일 공유를 지원하지 않는 기기입니다.')
+      }
+    } catch (e: any) {
+      Alert.alert('오류', `파일 저장에 실패했습니다.\n${e?.message || ''}`)
+    }
+  }
+},
                       { text: '취소', style: 'cancel' }
                     ])
                   }}
