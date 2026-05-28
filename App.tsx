@@ -660,35 +660,32 @@ export default function App() {
 
   const domainKey = baseDomain.replace(/^https?:\/\//, '');
 
-  // 1순위: 클라우드플레어 인증 감지
+  // 🚨 1순위: 클라우드플레어 인증 감지 (절대 혼자 닫히지 않음!)
+  // 로딩 중(loading) 체크 조건을 빼서 오인식을 막고, 감지 시 무조건 true만 호출해!
   const isChallenge = navState.title?.includes('Just a moment') || 
                       navState.url.includes('challenges.cloudflare.com') || 
                       navState.url.includes('__cf_chl_');
 
-  // 🚨 [핵심 수정] 기존에 있던 setShowChallenge(isChallenge)를 완전히 지우고 아래 조건문만 남깁니다!
   if (isChallenge) {
     console.warn("🛡️ 클라우드플레어 봇 감지! 바텀 시트를 엽니다.");
-    
-    // 무조건 'true(열기)'만 호출합니다. 여기서 false를 호출하는 로직은 절대 없어야 합니다.
-    setShowChallenge(true); 
-    
-    return; // 인증 중일 때는 다른 파싱 로직이 돌지 않도록 차단
+    setShowChallenge(true); // 👈 여기서 false로 바꾸는 코드는 절대 없어야 해!
+    return; // 인증 중일 땐 파싱 스크립트가 방해하지 못하게 여기서 차단
   }
 
-  // 2순위: 너무 빠른 요청(매크로 오인) 튕김 자동 복구 로직 (기존 코드 유지)
+  // 🚨 2순위: 다음 화 연타 시 매크로 오인 튕김 방어 (자동 재시도)
   const isKickedOut = navState.url.includes('need_unlock=1') || 
                       navState.url === `${baseDomain}/` || 
                       navState.url === baseDomain;
 
   if (isKickedOut && readerUrlRef.current && (step === 'reader' || step === 'loading')) {
-    console.warn("⚠️ 튕김 감지! 자동 재진입합니다.");
+    console.warn("⚠️ 너무 빠른 요청으로 튕김 감지! 0.5초 대기 후 원래 회차로 자동 재진입합니다.");
     setTimeout(() => {
       webviewRef.current?.injectJavaScript(`window.location.href = '${readerUrlRef.current}'; true;`);
     }, 500);
     return;
   }
 
-  // --- (이하 기존 파싱 로직 정상 유지) ---
+  // --- 3순위: 다이어트 버전 파싱 로직 정상 유지 ---
   if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes(domainKey)) {
     fetchedRef.current = true;
     if (novelStatus !== 'favorites') {
@@ -1555,9 +1552,51 @@ export default function App() {
           </View>
         )}
       </View>
+    <Modal
+        visible={showChallenge}
+        animationType="slide"
+        transparent={true}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={[styles.authPanel, isDarkMode && styles.authPanelDark]}>
+            
+            {/* 유저가 직접 누르는 '수동 닫기' 헤더 영역 */}
+            <View style={[styles.authPanelHandle, isDarkMode && styles.authPanelHandleDark]}>
+              <Text style={[styles.authPanelTitle, isDarkMode && styles.textDark]}>
+                체크박스를 누른 후 완료해주세요
+              </Text>
+              
+              {/* 이 버튼을 눌러야만 모달이 닫힘! */}
+              <TouchableOpacity 
+                style={styles.authPanelCloseBtn} 
+                onPress={() => setShowChallenge(false)} 
+              >
+                <Text style={styles.authPanelCloseBtnText}>인증 완료 및 닫기</Text>
+              </TouchableOpacity>
+            </View>
+            
+            {/* 백그라운드 상주 웹뷰 (이 웹뷰가 평소엔 숨어있다가 모달 열릴 때 나타남) */}
+            <WebView
+              ref={webviewRef}
+              source={{ uri: readerUrlRef.current && step === 'loading' ? readerUrlRef.current : `${baseDomain}/novel` }}
+              style={styles.webview}
+              javaScriptEnabled={true}
+              domStorageEnabled={true}
+              sharedCookiesEnabled={true}
+              thirdPartyCookiesEnabled={true}
+              onNavigationStateChange={onNavigationStateChange}
+              onMessage={onMessage}
+              injectedJavaScriptBeforeContentLoaded={
+                readerUrlRef.current && step === 'loading' ? INJECTED_BEFORE_CONTENT : undefined
+              }
+            />
+          </View>
+        </View>
+      </Modal>
+
     </SafeAreaView>
-  )
-}
+  );
+} // App 함수 끝
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#fff' },
