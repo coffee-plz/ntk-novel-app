@@ -219,8 +219,7 @@ const makeFetchEpisodesJS = (novelId: string) => `
     var info = {
       description: doc.querySelector('.nd-desc')?.innerText.trim() || '줄거리 정보가 없습니다.',
       thumbnail: doc.querySelector('.nd-summary img, .hero-v2-cover img')?.src || '',
-      tags: Array.from(doc.querySelectorAll('.hero-v2-tag')).map(a => a.innerText.trim()).join(' '),
-      genre: Array.from(doc.querySelectorAll('.hero-v2-tag')).map(a => a.innerText.trim()).join(' · ')
+      tags: Array.from(doc.querySelectorAll('.hero-v2-tag')).map(a => a.innerText.trim()).join(' ')
     };
     var items = Array.from(doc.querySelectorAll('ul.novel-eps li[data-ep]')).map(li => {
       var a = li.querySelector('a');
@@ -419,18 +418,7 @@ export default function App() {
         }
 
         const savedFavorites = await AsyncStorage.getItem('novelFavorites')
-        if (savedFavorites) {
-          const parsed: Novel[] = JSON.parse(savedFavorites)
-          // 저장된 장르 캐시 불러와서 반영
-          const withGenres = await Promise.all(parsed.map(async (novel) => {
-            if (!novel.genre) {
-              const genre = await AsyncStorage.getItem(`novelGenre_${novel.id}`)
-              return genre ? { ...novel, genre } : novel
-            }
-            return novel
-          }))
-          setFavorites(withGenres)
-        }
+        if (savedFavorites) setFavorites(JSON.parse(savedFavorites))
       } catch (e) { console.log(e) }
     })()
   }, [])
@@ -653,15 +641,6 @@ export default function App() {
       } else if (msg.type === 'episodes') {
         setEpisodes(msg.data.items)
         setNovelDetail(msg.data.info)
-        if (msg.data.info.genre) {
-          const genre = msg.data.info.genre
-          setSelectedNovel(prev => prev ? { ...prev, genre } : prev)
-          if (selectedNovel) {
-            AsyncStorage.setItem(`novelGenre_${selectedNovel.id}`, genre)
-            // favorites에도 반영
-            setFavorites(prev => prev.map(f => f.id === selectedNovel.id ? { ...f, genre } : f))
-          }
-        }
         setStep('episodes')
       } else if (msg.type === 'reader') {
         readerUrlRef.current = ''
@@ -994,8 +973,8 @@ export default function App() {
       </Modal>
 
       <View style={{ flex: 1 }}>
-        {step === 'loading' && (
-          <View style={styles.center}>
+        {(step === 'loading') && (
+          <View style={[styles.center, { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode ? '#121212' : '#fff' }]}>
             <ActivityIndicator size="large" color="#007AFF" />
             <Text style={[{ marginTop: 12 }, isDarkMode && styles.textDark]}>데이터 로딩 중...</Text>
             {readerUrlRef.current ? (
@@ -1013,7 +992,7 @@ export default function App() {
         )}
 
         {step === 'reader' && selectedEpisode && (
-          <View style={{ flex: 1, position: 'relative' }}>
+          <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode ? '#121212' : '#fff' }}>
             <ScrollView 
               ref={readerScrollRef}
               style={styles.readerScroll} 
@@ -1122,35 +1101,29 @@ export default function App() {
                   />
                 </View>
 
-                <View style={styles.bottomNavRow}>
-  <TouchableOpacity
-    style={[styles.navButton, !hasPrev && styles.disabledBtn, !hasPrev && isDarkMode && styles.disabledBtnDark]}
-    disabled={!hasPrev}
-    onPress={() => openReader(episodes[currentEpIndex + 1])}
-  >
-    <Text style={[styles.navButtonText, !hasPrev && styles.disabledBtnText]}>이전화</Text>
-  </TouchableOpacity>
-  <TouchableOpacity
-    style={[styles.navButton, isDarkMode && styles.btnDarkGrey]}
-    onPress={() => { if (selectedEpisode) openReader(selectedEpisode) }}
-  >
-    <Text style={[styles.navButtonText, isDarkMode && styles.textDark]}>🔄</Text>
-  </TouchableOpacity>
-  <TouchableOpacity
-    style={[styles.navButton, !hasNext && styles.disabledBtn, !hasNext && isDarkMode && styles.disabledBtnDark]}
-    disabled={!hasNext}
-    onPress={() => openReader(episodes[currentEpIndex - 1])}
-  >
-    <Text style={[styles.navButtonText, !hasNext && styles.disabledBtnText]}>다음화</Text>
-  </TouchableOpacity>
-</View>
+                <View style={styles.bottomNavRow}> 
+                  <TouchableOpacity
+                    style={[styles.navButton, !hasPrev && styles.disabledBtn, !hasPrev && isDarkMode && styles.disabledBtnDark]}
+                    disabled={!hasPrev}
+                    onPress={() => openReader(episodes[currentEpIndex + 1])}
+                    >
+                    <Text style={[styles.navButtonText, !hasPrev && styles.disabledBtnText]}>이전화</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.navButton, !hasNext && styles.disabledBtn, !hasNext && isDarkMode && styles.disabledBtnDark]}
+                    disabled={!hasNext}
+                    onPress={() => openReader(episodes[currentEpIndex - 1])}
+                  >
+                    <Text style={[styles.navButtonText, !hasNext && styles.disabledBtnText]}>다음화</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             )}
           </View>
         )}
 
         {step === 'episodes' && selectedNovel && (
-          <View style={{ flex: 1 }}>
+          <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode ? '#121212' : '#fff' }}>
             <View style={[
               styles.modalHeader, 
               isDarkMode && styles.modalHeaderDark, 
@@ -1300,8 +1273,7 @@ export default function App() {
           </View>
         )}
 
-        {step === 'list' && (
-          <View style={{ flex: 1 }}>
+        <View style={{ flex: 1 }}>
             <View style={[styles.listHeaderRow, { justifyContent: 'space-between' }]}>
               <Text style={[styles.listTitle, isDarkMode && styles.textDark]}>📚 NTK 소설</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -1500,7 +1472,6 @@ export default function App() {
                         {item.paid === 'paid' && <Text style={[styles.paidTag, styles.paidTagPaid]}>💎</Text>}
                       </View>
                       <Text numberOfLines={2} style={[styles.thumbTitle, isDarkMode && styles.textDark]}>{item.title}</Text>
-                      {item.genre ? <Text style={styles.thumbGenreTag}>{item.genre}</Text> : null}
                     </TouchableOpacity>
                   )
                 }
@@ -1524,10 +1495,9 @@ export default function App() {
                           </Text>
                         ) : (
                           <Text style={[styles.novelAuthor, isDarkMode && styles.textDarkGrey]}>
-                            {item.author}{item.episodeCount ? ` · ${item.episodeCount}화` : ''}
+                            {item.author}{item.genre ? ` · ${item.genre}` : ''}{item.episodeCount ? ` · ${item.episodeCount}화` : ''}
                           </Text>
                         )}
-                        {item.genre ? <Text style={styles.genreListTag}>{item.genre}</Text> : null}
                         {item.platform ? <Text style={styles.platformTag}>{item.platform}</Text> : null}
                         {item.paid === 'free' ? (
                           <Text style={[styles.paidTag, styles.paidTagFree]}>무료</Text>
@@ -1565,8 +1535,7 @@ export default function App() {
               onEndReachedThreshold={0.1}
               ListFooterComponent={isMoreLoading && hasMore && novelStatus !== 'favorites' ? <ActivityIndicator style={{ margin: 20 }} /> : null}
             />
-          </View>
-        )}
+        </View>
       </View>
     </SafeAreaView>
   )
@@ -1752,6 +1721,4 @@ const styles = StyleSheet.create({
   epMenuItemText: { fontSize: 15, fontWeight: '500', color: '#333' },
   epMenuDivider: { height: 1, backgroundColor: '#eee', marginHorizontal: 8 },
   tabScrollRow: { maxHeight: 44, backgroundColor: '#f5f5f5', borderBottomWidth: 1, borderBottomColor: '#eee' },
-  genreListTag: { fontSize: 11, color: '#fff', backgroundColor: '#5856D6', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, overflow: 'hidden' },
-  thumbGenreTag: { fontSize: 10, color: '#888', marginTop: 1, textAlign: 'center', width: '100%' },
 })
