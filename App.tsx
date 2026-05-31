@@ -973,8 +973,8 @@ export default function App() {
       </Modal>
 
       <View style={{ flex: 1 }}>
-        {(step === 'loading') && (
-          <View style={[styles.center, { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode ? '#121212' : '#fff' }]}>
+        {step === 'loading' && (
+          <View style={styles.center}>
             <ActivityIndicator size="large" color="#007AFF" />
             <Text style={[{ marginTop: 12 }, isDarkMode && styles.textDark]}>데이터 로딩 중...</Text>
             {readerUrlRef.current ? (
@@ -992,7 +992,7 @@ export default function App() {
         )}
 
         {step === 'reader' && selectedEpisode && (
-          <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode ? '#121212' : '#fff' }}>
+          <View style={{ flex: 1, position: 'relative' }}>
             <ScrollView 
               ref={readerScrollRef}
               style={styles.readerScroll} 
@@ -1110,6 +1110,12 @@ export default function App() {
                     <Text style={[styles.navButtonText, !hasPrev && styles.disabledBtnText]}>이전화</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
+                    style={[styles.navButton, isDarkMode && styles.btnDarkGrey]}
+                    onPress={() => { if (selectedEpisode) openReader(selectedEpisode) }}
+                  >
+                    <Text style={[styles.navButtonText, isDarkMode && styles.textDark]}>🔄</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
                     style={[styles.navButton, !hasNext && styles.disabledBtn, !hasNext && isDarkMode && styles.disabledBtnDark]}
                     disabled={!hasNext}
                     onPress={() => openReader(episodes[currentEpIndex - 1])}
@@ -1123,7 +1129,7 @@ export default function App() {
         )}
 
         {step === 'episodes' && selectedNovel && (
-          <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode ? '#121212' : '#fff' }}>
+          <View style={{ flex: 1 }}>
             <View style={[
               styles.modalHeader, 
               isDarkMode && styles.modalHeaderDark, 
@@ -1273,7 +1279,8 @@ export default function App() {
           </View>
         )}
 
-        <View style={{ flex: 1 }}>
+        {step === 'list' && (
+          <View style={{ flex: 1 }}>
             <View style={[styles.listHeaderRow, { justifyContent: 'space-between' }]}>
               <Text style={[styles.listTitle, isDarkMode && styles.textDark]}>📚 NTK 소설</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -1535,7 +1542,8 @@ export default function App() {
               onEndReachedThreshold={0.1}
               ListFooterComponent={isMoreLoading && hasMore && novelStatus !== 'favorites' ? <ActivityIndicator style={{ margin: 20 }} /> : null}
             />
-        </View>
+          </View>
+        )}
       </View>
     </SafeAreaView>
   )
