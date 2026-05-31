@@ -1110,6 +1110,12 @@ export default function App() {
                     <Text style={[styles.navButtonText, !hasPrev && styles.disabledBtnText]}>이전화</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
+                    style={[styles.navButton, isDarkMode && styles.btnDarkGrey]}
+                    onPress={() => { if (selectedEpisode) openReader(selectedEpisode) }}
+                  >
+                    <Text style={[styles.navButtonText, isDarkMode && styles.textDark]}>🔄</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
                     style={[styles.navButton, !hasNext && styles.disabledBtn, !hasNext && isDarkMode && styles.disabledBtnDark]}
                     disabled={!hasNext}
                     onPress={() => openReader(episodes[currentEpIndex - 1])}
