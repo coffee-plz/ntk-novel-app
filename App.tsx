@@ -69,7 +69,7 @@ const EXTRACT_OPENED_SHADOW_JS = `
   var checkCount = 0;
   var maxChecks = 50; // 최대 10초 대기 (200ms * 50)
   var sent = false;
-  var minLength = 100;
+  var minLength = 50;
 
   function cleanText(text) {
     return (text || '').replace(/\\u00a0/g, ' ').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
@@ -302,6 +302,8 @@ export default function App() {
   const isSliderMoving = useRef(false) 
 
   const [readerFontSize, setReaderFontSize] = useState(17)
+const [readerRetryCount, setReaderRetryCount] = useState(0)
+  const [readerMode, setReaderMode] = useState<'text' | 'webview'>('text')
   const [viewMode, setViewMode] = useState<'list' | 'thumbnail'>('list')
   const [favSort, setFavSort] = useState<'added' | 'title' | 'unread'>('added') // 라이브러리 정렬
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({})
@@ -643,11 +645,34 @@ export default function App() {
         setNovelDetail(msg.data.info)
         setStep('episodes')
       } else if (msg.type === 'reader') {
-        readerUrlRef.current = ''
-        setReaderText(msg.text)
-        setScrollProgress(0) 
+
+      if (!msg.text?.trim()) {
+
+        if (readerRetryCount < 3) {
+
+          console.log(`본문 추출 재시도 ${readerRetryCount + 1}`)
+
+          setTimeout(() => {
+            webviewRef.current?.injectJavaScript(
+              EXTRACT_OPENED_SHADOW_JS
+            )
+          }, 2500)
+
+          setReaderRetryCount(prev => prev + 1)
+          return
+        }
+
+        setReaderText(
+          '본문을 불러오지 못했습니다. 자동 재시도 후에도 실패했습니다. 새로고침을 시도해주세요.'
+        )
         setStep('reader')
-      } else if (msg.type === 'error') {
+        return
+      }
+
+      setReaderText(msg.text)
+      setScrollProgress(0)
+      setStep('reader')
+    } else if (msg.type === 'error') {
         setIsMoreLoading(false)
         setHasMore(false)
         if (step === 'loading') setStep('list')
@@ -688,7 +713,7 @@ export default function App() {
   }
 
   const fetchEpisodes = (novel: Novel) => {
-    readerUrlRef.current = ''
+    // URL 유지 (웹뷰 토글용)
     setSelectedNovel(novel)
     setStep('loading')
     setNovelDetail(null)
@@ -709,7 +734,9 @@ export default function App() {
     setSelectedEpisode(episode)
     setStep('loading')
     setReaderText('')
+  setReaderRetryCount(0)
     setShowReaderUI(true)
+    setReaderMode('text')
     
     const url = episode.href.startsWith('http') ? episode.href : `${baseDomain}${episode.href}`
     readerUrlRef.current = url
@@ -974,14 +1001,30 @@ export default function App() {
 
       <View style={{ flex: 1 }}>
         {step === 'loading' && (
-          <View style={[styles.center, { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode ? '#121212' : '#fff' }]}>
-            <ActivityIndicator size="large" color="#007AFF" />
-            <Text style={[{ marginTop: 12 }, isDarkMode && styles.textDark]}>데이터 로딩 중...</Text>
+          <View style={[styles.center, { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode
+        ? 'rgba(18,18,18,0.45)'
+        : 'rgba(255,255,255,0.45)' }]}>
+            <View
+              style={{
+                backgroundColor: isDarkMode
+                  ? 'rgba(30,30,30,0.92)'
+                  : 'rgba(255,255,255,0.92)',
+                paddingHorizontal: 28,
+                paddingVertical: 22,
+                borderRadius: 18,
+                alignItems: 'center'
+              }}
+            >
+              <ActivityIndicator size="large" color="#007AFF" />
+              <Text style={[{ marginTop: 12 }, isDarkMode && styles.textDark]}>
+                데이터 로딩 중...
+              </Text>
+            </View>
             {readerUrlRef.current ? (
               <TouchableOpacity
                 style={[styles.loadingBackBtn, isDarkMode && styles.btnDarkGrey]}
                 onPress={() => {
-                  readerUrlRef.current = ''
+                  // URL 유지 (웹뷰 토글용)
                   setStep('episodes')
                 }}
               >
@@ -992,7 +1035,10 @@ export default function App() {
         )}
 
         {step === 'reader' && selectedEpisode && (
-          <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode ? '#121212' : '#fff' }}>
+          <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode
+        ? 'rgba(18,18,18,0.45)'
+        : 'rgba(255,255,255,0.45)' }}>
+            {readerMode === 'text' ? (
             <ScrollView 
               ref={readerScrollRef}
               style={styles.readerScroll} 
@@ -1012,6 +1058,17 @@ export default function App() {
                 </Text>
               </TouchableOpacity>
             </ScrollView>
+            ) : (
+            <WebView
+              source={{ uri: readerUrlRef.current }}
+              style={{ flex: 1 }}
+              javaScriptEnabled={true}
+              domStorageEnabled={true}
+              sharedCookiesEnabled={true}
+              thirdPartyCookiesEnabled={true}
+              userAgent={webViewCustomUA}
+            />
+            )}
 
             {showReaderUI && (
               <View style={[styles.readerHeaderBar, isDarkMode && styles.readerHeaderBarDark]}>
@@ -1021,6 +1078,14 @@ export default function App() {
                 <Text numberOfLines={1} style={[styles.readerHeaderTitle, isDarkMode && styles.textDark]}>
                   {selectedEpisode.num} {selectedEpisode.title}
                 </Text>
+                <TouchableOpacity
+                  style={{ paddingHorizontal: 10, paddingVertical: 6 }}
+                  onPress={() => setReaderMode(readerMode === 'text' ? 'webview' : 'text')}
+                >
+                  <Text style={{ fontSize: 18 }}>
+                    {readerMode === 'text' ? '🌐' : '📖'}
+                  </Text>
+                </TouchableOpacity>
                 <TouchableOpacity
                   style={{ paddingHorizontal: 10, paddingVertical: 6 }}
                   onPress={() => {
@@ -1129,7 +1194,9 @@ export default function App() {
         )}
 
         {step === 'episodes' && selectedNovel && (
-          <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode ? '#121212' : '#fff' }}>
+          <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode
+        ? 'rgba(18,18,18,0.45)'
+        : 'rgba(255,255,255,0.45)' }}>
             <View style={[
               styles.modalHeader, 
               isDarkMode && styles.modalHeaderDark, 
