@@ -67,7 +67,7 @@ true;
 const EXTRACT_OPENED_SHADOW_JS = `
 (function() {
   var checkCount = 0;
-  var maxChecks = 50; // 최대 10초 대기 (200ms * 50)
+  var maxChecks = 100; // 최대 10초 대기 (200ms * 50)
   var sent = false;
   var minLength = 50;
 
@@ -103,7 +103,7 @@ const EXTRACT_OPENED_SHADOW_JS = `
     }
 
     // 3순위: 0.6초(3회 반복)가 지나도 텍스트가 안 보이면 지체 없이 API 강제 호출 (기존 2.5초 강제 대기 제거)
-    if (checkCount === 3 && typeof fetchNovelTextViaApi === 'function') {
+    if (checkCount === 10 && typeof fetchNovelTextViaApi === 'function') {
       fetchNovelTextViaApi()
         .then(function(resText) {
           if (resText && resText.length > minLength) sendReader(resText);
