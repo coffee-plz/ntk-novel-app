@@ -743,26 +743,6 @@ export default function App() {
     setClearCacheKey(prev => prev + 1)
   }
 
-  const loadNextChapter = () => {
-    if (loadingNextChapterRef.current) return
-    const lastChapterEp = readerChapters.length > 0
-      ? readerChapters[readerChapters.length - 1].episode
-      : selectedEpisode
-    if (!lastChapterEp) return
-    const lastIdx = episodes.findIndex(ep => ep.id === lastChapterEp.id)
-    if (lastIdx <= 0) return
-    const nextEp = episodes[lastIdx - 1]
-    if (!nextEp) return
-    loadingNextChapterRef.current = true
-    setIsLoadingNextChapter(true)
-    if (selectedNovel) saveReadHistory(selectedNovel.id, nextEp, selectedNovel.title)
-    appendEpisodeRef.current = nextEp
-    const url = nextEp.href.startsWith('http') ? nextEp.href : `${baseDomain}${nextEp.href}`
-    setTimeout(() => {
-      webviewRef.current?.injectJavaScript(`window.location.href = '${url}'; true;`)
-    }, 1500)
-  }
-
   const handleScrollEvent = (event: any) => {
     if (isSliderMoving.current) return 
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
@@ -845,7 +825,7 @@ export default function App() {
               <Text style={[styles.webviewReaderClose, isDarkMode && styles.textDark]}>← 닫기</Text>
             </TouchableOpacity>
             <Text numberOfLines={1} style={[styles.webviewReaderTitle, isDarkMode && styles.textDark]}>
-              {selectedEpisode?.num} {selectedEpisode?.title}
+              {step === 'reader' ? `${selectedEpisode?.num} ${selectedEpisode?.title}` : (selectedNovel?.title || '원본 웹페이지')}
             </Text>
             <TouchableOpacity onPress={() => readerWebviewRef.current?.reload()}>
               <Text style={{ fontSize: 18 }}>🔄</Text>
@@ -853,7 +833,7 @@ export default function App() {
           </View>
           <WebView
             ref={readerWebviewRef}
-            source={{ uri: readerUrlRef.current || `${baseDomain}${selectedEpisode?.href}` }}
+            source={{ uri: readerUrlRef.current || `${baseDomain}/novel/${selectedNovel?.id}` }}
             style={{ flex: 1 }}
             javaScriptEnabled={true}
             domStorageEnabled={true}
@@ -1233,9 +1213,8 @@ export default function App() {
               styles.modalHeader, 
               isDarkMode && styles.modalHeaderDark, 
               { 
-                paddingHorizontal: 16, 
-                paddingTop: 10,      
-                height: 70,          
+                paddingHorizontal: 8, 
+                height: 60,          
                 borderBottomWidth: 1, 
                 flexDirection: 'row', 
                 alignItems: 'center', 
@@ -1243,33 +1222,44 @@ export default function App() {
               }
             ]}>
               <TouchableOpacity 
-                style={{ paddingVertical: 10, minWidth: 80, alignItems: 'flex-start' }} 
+                style={{ paddingHorizontal: 8, height: 60, justifyContent: 'center', alignItems: 'flex-start', minWidth: 60 }} 
                 onPress={goBackToList}
               >
                 <Text style={[styles.backText, { fontSize: 16, fontWeight: '600' }]}>← 목록</Text>
               </TouchableOpacity>
             
               <Text numberOfLines={1} style={[
-                { fontSize: 16, fontWeight: 'bold', flex: 1, textAlign: 'center', marginHorizontal: 8 }, 
+                { fontSize: 16, fontWeight: 'bold', flex: 1, textAlign: 'center', marginHorizontal: 4 }, 
                 isDarkMode ? styles.textDark : { color: '#333' }
               ]}>
                 {selectedNovel.title}
               </Text>
 
-              <TouchableOpacity 
-                style={{ minWidth: 80, height: 48, justifyContent: 'center', alignItems: 'flex-end', flexDirection: 'row', gap: 8 }} 
-                onPress={() => toggleFavorite(selectedNovel)}
-              >
-                <Text style={{ fontSize: 22, textAlign: 'center' }}>
-                  {favorites.some(fav => fav.id === selectedNovel.id) ? '⭐' : '☆'}
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={{ paddingHorizontal: 8, height: 48, justifyContent: 'center' }}
-                onPress={() => setShowEpMenu(true)}
-              >
-                <Text style={[{ fontSize: 20 }, isDarkMode && styles.textDark]}>⋯</Text>
-              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', alignItems: 'center', height: 60 }}>
+                <TouchableOpacity 
+                  style={{ width: 40, height: 40, justifyContent: 'center', alignItems: 'center' }} 
+                  onPress={() => {
+                    readerUrlRef.current = `${baseDomain}/novel/${selectedNovel.id}`;
+                    setShowWebViewReader(true);
+                  }}
+                >
+                  <Text style={{ fontSize: 20 }}>🌐</Text>
+                </TouchableOpacity>
+                <TouchableOpacity 
+                  style={{ width: 40, height: 40, justifyContent: 'center', alignItems: 'center' }} 
+                  onPress={() => toggleFavorite(selectedNovel)}
+                >
+                  <Text style={{ fontSize: 22, lineHeight: 24 }}>
+                    {favorites.some(fav => fav.id === selectedNovel.id) ? '⭐' : '☆'}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={{ width: 40, height: 40, justifyContent: 'center', alignItems: 'center' }}
+                  onPress={() => setShowEpMenu(true)}
+                >
+                  <Text style={[{ fontSize: 20, lineHeight: 24 }, isDarkMode && styles.textDark]}>⋯</Text>
+                </TouchableOpacity>
+              </View>
             </View>
 
             <Modal visible={showEpMenu} transparent animationType="fade" onRequestClose={() => setShowEpMenu(false)}>
