@@ -287,6 +287,8 @@ export default function App() {
   const listScrollRef = useRef<FlatList>(null)
   const savedScrollOffset = useRef(0)
   const [showWebViewReader, setShowWebViewReader] = useState(false)
+  const [webViewReaderUrl, setWebViewReaderUrl] = useState('')
+  const [webViewReaderTitle, setWebViewReaderTitle] = useState('')
   
   const authPanelAnim = useRef(new Animated.Value(height)).current
   const [webViewCustomUA] = useState(
@@ -825,7 +827,7 @@ export default function App() {
               <Text style={[styles.webviewReaderClose, isDarkMode && styles.textDark]}>← 닫기</Text>
             </TouchableOpacity>
             <Text numberOfLines={1} style={[styles.webviewReaderTitle, isDarkMode && styles.textDark]}>
-              {step === 'reader' ? `${selectedEpisode?.num} ${selectedEpisode?.title}` : (selectedNovel?.title || '원본 웹페이지')}
+              {webViewReaderTitle}
             </Text>
             <TouchableOpacity onPress={() => readerWebviewRef.current?.reload()}>
               <Text style={{ fontSize: 18 }}>🔄</Text>
@@ -833,7 +835,7 @@ export default function App() {
           </View>
           <WebView
             ref={readerWebviewRef}
-            source={{ uri: readerUrlRef.current || `${baseDomain}/novel/${selectedNovel?.id}` }}
+            source={{ uri: webViewReaderUrl }}
             style={{ flex: 1 }}
             javaScriptEnabled={true}
             domStorageEnabled={true}
@@ -1092,7 +1094,15 @@ export default function App() {
                 </Text>
                 <TouchableOpacity
                   style={{ paddingHorizontal: 6, paddingVertical: 6 }}
-                  onPress={() => setShowWebViewReader(true)}
+                  onPress={() => {
+                    if (!selectedEpisode) return;
+                    const url = selectedEpisode.href.startsWith('http') 
+                      ? selectedEpisode.href 
+                      : `${baseDomain}${selectedEpisode.href}`;
+                    setWebViewReaderUrl(url);
+                    setWebViewReaderTitle(`${selectedEpisode.num} ${selectedEpisode.title}`);
+                    setShowWebViewReader(true);
+                  }}
                 >
                   <Text style={{ fontSize: 16 }}>🌐</Text>
                 </TouchableOpacity>
@@ -1239,7 +1249,9 @@ export default function App() {
                 <TouchableOpacity 
                   style={{ width: 40, height: 40, justifyContent: 'center', alignItems: 'center' }} 
                   onPress={() => {
-                    readerUrlRef.current = `${baseDomain}/novel/${selectedNovel.id}`;
+                    if (!selectedNovel) return;
+                    setWebViewReaderUrl(`${baseDomain}/novel/${selectedNovel.id}`);
+                    setWebViewReaderTitle(selectedNovel.title);
                     setShowWebViewReader(true);
                   }}
                 >
