@@ -67,9 +67,9 @@ true;
 const EXTRACT_OPENED_SHADOW_JS = `
 (function() {
   var checkCount = 0;
-  var maxChecks = 100; // 최대 10초 대기 (200ms * 50)
+  var maxChecks = 50; // 최대 10초 대기 (200ms * 50)
   var sent = false;
-  var minLength = 50;
+  var minLength = 100;
 
   function cleanText(text) {
     return (text || '').replace(/\\u00a0/g, ' ').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
@@ -103,7 +103,7 @@ const EXTRACT_OPENED_SHADOW_JS = `
     }
 
     // 3순위: 0.6초(3회 반복)가 지나도 텍스트가 안 보이면 지체 없이 API 강제 호출 (기존 2.5초 강제 대기 제거)
-    if (checkCount === 10 && typeof fetchNovelTextViaApi === 'function') {
+    if (checkCount === 3 && typeof fetchNovelTextViaApi === 'function') {
       fetchNovelTextViaApi()
         .then(function(resText) {
           if (resText && resText.length > minLength) sendReader(resText);
@@ -287,6 +287,10 @@ export default function App() {
   const [novelDetail, setNovelDetail] = useState<NovelDetail | null>(null)
   const [selectedEpisode, setSelectedEpisode] = useState<Episode | null>(null)
   const [readerText, setReaderText] = useState('')
+  const [readerChapters, setReaderChapters] = useState<{episode: Episode, text: string}[]>([])
+  const [isLoadingNextChapter, setIsLoadingNextChapter] = useState(false)
+  const loadingNextChapterRef = useRef(false)
+  const appendEpisodeRef = useRef<Episode | null>(null)
   const [readHistory, setReadHistory] = useState<Record<string, Episode>>({})
   const [readEpisodes, setReadEpisodes] = useState<Record<string, boolean>>({})  // 읽은 에피소드 id 목록
   const [favorites, setFavorites] = useState<Novel[]>([])
@@ -302,12 +306,11 @@ export default function App() {
   const isSliderMoving = useRef(false) 
 
   const [readerFontSize, setReaderFontSize] = useState(17)
-const [readerRetryCount, setReaderRetryCount] = useState(0)
-  const [readerMode, setReaderMode] = useState<'text' | 'webview'>('text')
   const [viewMode, setViewMode] = useState<'list' | 'thumbnail'>('list')
   const [favSort, setFavSort] = useState<'added' | 'title' | 'unread'>('added') // 라이브러리 정렬
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({})
   const [showEpMenu, setShowEpMenu] = useState(false)
+  const [showEpisodeWebView, setShowEpisodeWebView] = useState(false)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [debugText, setDebugText] = useState('')
   const [showDebugModal, setShowDebugModal] = useState(false)
@@ -645,34 +648,23 @@ const [readerRetryCount, setReaderRetryCount] = useState(0)
         setNovelDetail(msg.data.info)
         setStep('episodes')
       } else if (msg.type === 'reader') {
-
-      if (!msg.text?.trim()) {
-
-        if (readerRetryCount < 3) {
-
-          console.log(`본문 추출 재시도 ${readerRetryCount + 1}`)
-
-          setTimeout(() => {
-            webviewRef.current?.injectJavaScript(
-              EXTRACT_OPENED_SHADOW_JS
-            )
-          }, 2500)
-
-          setReaderRetryCount(prev => prev + 1)
-          return
+        readerUrlRef.current = ''
+        if (appendEpisodeRef.current) {
+          const ep = appendEpisodeRef.current
+          appendEpisodeRef.current = null  // 즉시 null로 중복 방지
+          setIsLoadingNextChapter(false)
+          loadingNextChapterRef.current = false
+          if (msg.text && msg.text !== '본문을 불러오지 못했습니다.') {
+            setReaderChapters(prev => [...prev, { episode: ep, text: msg.text }])
+          }
+        } else if (!loadingNextChapterRef.current) {
+          // appendEpisodeRef가 없고 다음화 로딩 중도 아닐 때만 첫 화면으로 처리
+          setReaderText(msg.text)
+          setReaderChapters([])
+          setScrollProgress(0)
+          setStep('reader')
         }
-
-        setReaderText(
-          '본문을 불러오지 못했습니다. 자동 재시도 후에도 실패했습니다. 새로고침을 시도해주세요.'
-        )
-        setStep('reader')
-        return
-      }
-
-      setReaderText(msg.text)
-      setScrollProgress(0)
-      setStep('reader')
-    } else if (msg.type === 'error') {
+      } else if (msg.type === 'error') {
         setIsMoreLoading(false)
         setHasMore(false)
         if (step === 'loading') setStep('list')
@@ -701,7 +693,7 @@ const [readerRetryCount, setReaderRetryCount] = useState(0)
       }
     }
 
-    if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5) {
+    if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5 && !navState.loading) {
       webviewRef.current?.injectJavaScript(EXTRACT_OPENED_SHADOW_JS);
     }
   }
@@ -713,11 +705,13 @@ const [readerRetryCount, setReaderRetryCount] = useState(0)
   }
 
   const fetchEpisodes = (novel: Novel) => {
-    // URL 유지 (웹뷰 토글용)
+    readerUrlRef.current = ''
     setSelectedNovel(novel)
     setStep('loading')
     setNovelDetail(null)
-    webviewRef.current?.injectJavaScript(makeFetchEpisodesJS(novel.id))
+    setTimeout(() => {
+      webviewRef.current?.injectJavaScript(makeFetchEpisodesJS(novel.id))
+    }, 100)
   }
 
   const goBackToList = () => {
@@ -734,9 +728,11 @@ const [readerRetryCount, setReaderRetryCount] = useState(0)
     setSelectedEpisode(episode)
     setStep('loading')
     setReaderText('')
-  setReaderRetryCount(0)
+    setReaderChapters([])
+    setIsLoadingNextChapter(false)
+    loadingNextChapterRef.current = false
+    appendEpisodeRef.current = null
     setShowReaderUI(true)
-    setReaderMode('text')
     
     const url = episode.href.startsWith('http') ? episode.href : `${baseDomain}${episode.href}`
     readerUrlRef.current = url
@@ -744,7 +740,27 @@ const [readerRetryCount, setReaderRetryCount] = useState(0)
     setClearCacheKey(prev => prev + 1)
   }
 
-  const handleScrollEvent = (event: any) => {
+  const loadNextChapter = () => {
+    if (loadingNextChapterRef.current) return
+    const lastChapterEp = readerChapters.length > 0
+      ? readerChapters[readerChapters.length - 1].episode
+      : selectedEpisode
+    if (!lastChapterEp) return
+    const lastIdx = episodes.findIndex(ep => ep.id === lastChapterEp.id)
+    if (lastIdx <= 0) return
+    const nextEp = episodes[lastIdx - 1]
+    if (!nextEp) return
+    loadingNextChapterRef.current = true
+    setIsLoadingNextChapter(true)
+    if (selectedNovel) saveReadHistory(selectedNovel.id, nextEp, selectedNovel.title)
+    appendEpisodeRef.current = nextEp
+    const url = nextEp.href.startsWith('http') ? nextEp.href : `${baseDomain}${nextEp.href}`
+    setTimeout(() => {
+      webviewRef.current?.injectJavaScript(`window.location.href = '${url}'; true;`)
+    }, 1500)
+  }
+
+    const handleScrollEvent = (event: any) => {
     if (isSliderMoving.current) return 
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
     const maxScrollY = contentSize.height - layoutMeasurement.height
@@ -1001,30 +1017,14 @@ const [readerRetryCount, setReaderRetryCount] = useState(0)
 
       <View style={{ flex: 1 }}>
         {step === 'loading' && (
-          <View style={[styles.center, { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode
-        ? 'rgba(18,18,18,0.45)'
-        : 'rgba(255,255,255,0.45)' }]}>
-            <View
-              style={{
-                backgroundColor: isDarkMode
-                  ? 'rgba(30,30,30,0.92)'
-                  : 'rgba(255,255,255,0.92)',
-                paddingHorizontal: 28,
-                paddingVertical: 22,
-                borderRadius: 18,
-                alignItems: 'center'
-              }}
-            >
-              <ActivityIndicator size="large" color="#007AFF" />
-              <Text style={[{ marginTop: 12 }, isDarkMode && styles.textDark]}>
-                데이터 로딩 중...
-              </Text>
-            </View>
+          <View style={[styles.center, { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode ? 'rgba(18,18,18,0.3)' : 'rgba(255,255,255,0.3)' }]}>
+            <ActivityIndicator size="large" color="#007AFF" />
+            <Text style={[{ marginTop: 12 }, isDarkMode && styles.textDark]}>데이터 로딩 중...</Text>
             {readerUrlRef.current ? (
               <TouchableOpacity
                 style={[styles.loadingBackBtn, isDarkMode && styles.btnDarkGrey]}
                 onPress={() => {
-                  // URL 유지 (웹뷰 토글용)
+                  readerUrlRef.current = ''
                   setStep('episodes')
                 }}
               >
@@ -1035,10 +1035,7 @@ const [readerRetryCount, setReaderRetryCount] = useState(0)
         )}
 
         {step === 'reader' && selectedEpisode && (
-          <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode
-        ? 'rgba(18,18,18,0.45)'
-        : 'rgba(255,255,255,0.45)' }}>
-            {readerMode === 'text' ? (
+          <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode ? '#121212' : '#fff' }}>
             <ScrollView 
               ref={readerScrollRef}
               style={styles.readerScroll} 
@@ -1048,6 +1045,11 @@ const [readerRetryCount, setReaderRetryCount] = useState(0)
                 handleScrollEvent(event);
                 const yOffset = event.nativeEvent.contentOffset.y;
                 saveReadingPosition(yOffset);
+                const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent
+                const distanceFromBottom = contentSize.height - contentOffset.y - layoutMeasurement.height
+                if (distanceFromBottom < 100 && !loadingNextChapterRef.current) {
+                  loadNextChapter()
+                }
               }}
               onContentSizeChange={(w, h) => setContentHeight(h)}
               onLayout={(e) => setScrollViewHeight(e.nativeEvent.layout.height)}
@@ -1056,19 +1058,28 @@ const [readerRetryCount, setReaderRetryCount] = useState(0)
                 <Text style={[styles.readerText, isDarkMode && styles.readerTextDark, { fontSize: readerFontSize, lineHeight: readerFontSize * 1.65 }]}>
                   {readerText}
                 </Text>
+                {readerChapters.map((chapter) => (
+                  <View key={chapter.episode.id}>
+                    <View style={[styles.chapterDivider, isDarkMode && styles.chapterDividerDark]}>
+                      <View style={styles.chapterDividerLine} />
+                      <Text style={[styles.chapterDividerText, isDarkMode && styles.textDarkGrey]}>
+                        {chapter.episode.num} {chapter.episode.title}
+                      </Text>
+                      <View style={styles.chapterDividerLine} />
+                    </View>
+                    <Text style={[styles.readerText, isDarkMode && styles.readerTextDark, { fontSize: readerFontSize, lineHeight: readerFontSize * 1.65 }]}>
+                      {chapter.text}
+                    </Text>
+                  </View>
+                ))}
+                {isLoadingNextChapter && (
+                  <View style={styles.nextChapterLoader}>
+                    <ActivityIndicator size="small" color="#007AFF" />
+                    <Text style={[{ marginTop: 8, fontSize: 13 }, isDarkMode && styles.textDarkGrey]}>다음 화 불러오는 중...</Text>
+                  </View>
+                )}
               </TouchableOpacity>
             </ScrollView>
-            ) : (
-            <WebView
-              source={{ uri: readerUrlRef.current }}
-              style={{ flex: 1 }}
-              javaScriptEnabled={true}
-              domStorageEnabled={true}
-              sharedCookiesEnabled={true}
-              thirdPartyCookiesEnabled={true}
-              userAgent={webViewCustomUA}
-            />
-            )}
 
             {showReaderUI && (
               <View style={[styles.readerHeaderBar, isDarkMode && styles.readerHeaderBarDark]}>
@@ -1080,20 +1091,16 @@ const [readerRetryCount, setReaderRetryCount] = useState(0)
                 </Text>
                 <TouchableOpacity
                   style={{ paddingHorizontal: 10, paddingVertical: 6 }}
-                  onPress={() => setReaderMode(readerMode === 'text' ? 'webview' : 'text')}
-                >
-                  <Text style={{ fontSize: 18 }}>
-                    {readerMode === 'text' ? '🌐' : '📖'}
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={{ paddingHorizontal: 10, paddingVertical: 6 }}
                   onPress={() => {
                     Alert.alert('본문 저장', '저장 방식을 선택하세요', [
                       {
                         text: '📋 클립보드 복사',
                         onPress: async () => {
-                          await Clipboard.setStringAsync(readerText)
+                          let fullText = readerText
+                          readerChapters.forEach(chapter => {
+                            fullText += '\n\n' + '─'.repeat(20) + '\n' + chapter.episode.num + ' ' + chapter.episode.title + '\n' + '─'.repeat(20) + '\n\n' + chapter.text
+                          })
+                          await Clipboard.setStringAsync(fullText)
                           Alert.alert('복사 완료', '본문이 클립보드에 복사됐습니다.')
                         }
                       },
@@ -1108,7 +1115,11 @@ const [readerRetryCount, setReaderRetryCount] = useState(0)
       const cache = (FileSystem as any).cacheDirectory as string
       const filePath = cache + fileName
       
-      await (FileSystem as any).writeAsStringAsync(filePath, readerText, {
+      let fullText = readerText
+      readerChapters.forEach(chapter => {
+        fullText += '\n\n' + '─'.repeat(20) + '\n' + chapter.episode.num + ' ' + chapter.episode.title + '\n' + '─'.repeat(20) + '\n\n' + chapter.text
+      })
+      await (FileSystem as any).writeAsStringAsync(filePath, fullText, {
         encoding: 'utf8'
       })
       
@@ -1194,9 +1205,7 @@ const [readerRetryCount, setReaderRetryCount] = useState(0)
         )}
 
         {step === 'episodes' && selectedNovel && (
-          <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode
-        ? 'rgba(18,18,18,0.45)'
-        : 'rgba(255,255,255,0.45)' }}>
+          <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode ? '#121212' : '#fff' }}>
             <View style={[
               styles.modalHeader, 
               isDarkMode && styles.modalHeaderDark, 
@@ -1231,6 +1240,12 @@ const [readerRetryCount, setReaderRetryCount] = useState(0)
                 <Text style={{ fontSize: 22, textAlign: 'center' }}>
                   {favorites.some(fav => fav.id === selectedNovel.id) ? '⭐' : '☆'}
                 </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={{ paddingHorizontal: 8, height: 48, justifyContent: 'center' }}
+                onPress={() => setShowEpisodeWebView(true)}
+              >
+                <Text style={[{ fontSize: 18 }, isDarkMode && styles.textDark]}>🌐</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={{ paddingHorizontal: 8, height: 48, justifyContent: 'center' }}
@@ -1277,12 +1292,33 @@ const [readerRetryCount, setReaderRetryCount] = useState(0)
               </TouchableOpacity>
             </Modal>
 
+            {/* 원본 사이트 웹뷰 모달 */}
+            <Modal visible={showEpisodeWebView} animationType="slide" presentationStyle="pageSheet">
+              <SafeAreaView style={[styles.container, isDarkMode && styles.containerDark]}>
+                <View style={[styles.modalHeader, isDarkMode && styles.modalHeaderDark]}>
+                  <TouchableOpacity onPress={() => setShowEpisodeWebView(false)}>
+                    <Text style={[styles.modalCancel, isDarkMode && styles.textDarkGrey]}>닫기</Text>
+                  </TouchableOpacity>
+                  <Text numberOfLines={1} style={[styles.modalTitle, isDarkMode && styles.textDark]}>{selectedNovel.title}</Text>
+                  <View style={{ width: 40 }} />
+                </View>
+                <WebView
+                  source={{ uri: `${baseDomain}/novel/${selectedNovel.id}` }}
+                  style={{ flex: 1 }}
+                  javaScriptEnabled={true}
+                  domStorageEnabled={true}
+                  sharedCookiesEnabled={true}
+                  userAgent={webViewCustomUA}
+                />
+              </SafeAreaView>
+            </Modal>
+
             <ScrollView style={{ flex: 1 }}>
               <View style={[styles.detailHeader, isDarkMode && styles.detailHeaderDark]}>
                 <View style={{ flexDirection: 'row', gap: 14, marginBottom: 12 }}>
                   {selectedNovel.thumbnailUrl ? (
                     <Image
-                      source={{ uri: selectedNovel.thumbnailUrl }}
+                      source={{ uri: selectedNovel.thumbnailUrl, headers: { Referer: baseDomain } }}
                       style={styles.detailThumbnail}
                       resizeMode="cover"
                     />
@@ -1293,7 +1329,7 @@ const [readerRetryCount, setReaderRetryCount] = useState(0)
                   )}
                   <View style={{ flex: 1, justifyContent: 'center' }}>
                     <Text style={[styles.title, isDarkMode && styles.textDark, { marginBottom: 6 }]}>{selectedNovel.title}</Text>
-                    <Text style={[styles.authorTag, isDarkMode && styles.textDarkGrey, { marginBottom: 0 }]}>{selectedNovel.author} · {selectedNovel.genre}</Text>
+                    <Text style={[styles.authorTag, isDarkMode && styles.textDarkGrey, { marginBottom: 0 }]}>{[selectedNovel.author, selectedNovel.genre].filter(Boolean).join(' · ')}</Text>
                   </View>
                 </View>
                 {novelDetail && (
@@ -1524,7 +1560,7 @@ const [readerRetryCount, setReaderRetryCount] = useState(0)
                     >
                       {item.thumbnailUrl ? (
                         <Image
-                          source={{ uri: item.thumbnailUrl }}
+                          source={{ uri: item.thumbnailUrl, headers: { Referer: baseDomain } }}
                           style={styles.thumbImage}
                           resizeMode="cover"
                         />
@@ -1794,4 +1830,9 @@ const styles = StyleSheet.create({
   epMenuItemText: { fontSize: 15, fontWeight: '500', color: '#333' },
   epMenuDivider: { height: 1, backgroundColor: '#eee', marginHorizontal: 8 },
   tabScrollRow: { maxHeight: 44, backgroundColor: '#f5f5f5', borderBottomWidth: 1, borderBottomColor: '#eee' },
+  chapterDivider: { flexDirection: 'row', alignItems: 'center', marginVertical: 32, paddingHorizontal: 8 },
+  chapterDividerDark: {},
+  chapterDividerLine: { flex: 1, height: 1, backgroundColor: '#ddd' },
+  chapterDividerText: { fontSize: 13, fontWeight: '600', color: '#999', marginHorizontal: 12, textAlign: 'center' },
+  nextChapterLoader: { alignItems: 'center', paddingVertical: 40 },
 })
