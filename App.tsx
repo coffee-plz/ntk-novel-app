@@ -232,6 +232,41 @@ const makeFetchEpisodesJS = (novelId: string) => `(function() {
     });
 })(); true;`
 
+const makeFetchNovelInfoJS = (novelId: string) => `(function() {
+  fetch('/novel/${novelId}')
+    .then(r => r.text())
+    .then(html => {
+      var parser = new DOMParser();
+      var doc = parser.parseFromString(html, 'text/html');
+      var badge = doc.querySelector('[class*="paid-badge--"]');
+      var paidType = '';
+      if (badge) {
+        var cn = badge.getAttribute('class') || '';
+        if (cn.indexOf('paid-badge--free') !== -1) paidType = 'free';
+        else if (cn.indexOf('paid-badge--partial') !== -1) paidType = 'partial';
+        else if (cn.indexOf('paid-badge--paid') !== -1) paidType = 'paid';
+      }
+      var isDone = !!doc.querySelector('.nv-badge--done, .hero-v2-status--done, .nd-status--done');
+      window.ReactNativeWebView.postMessage(JSON.stringify({
+        type: 'novelInfo',
+        data: {
+          id: '${novelId}',
+          title: doc.querySelector('.nd-title, .hero-v2-title')?.innerText.trim() || '',
+          author: doc.querySelector('.nd-author, .hero-v2-author')?.innerText.trim() || '',
+          genre: doc.querySelector('.nd-genre, .hero-v2-genre')?.innerText.trim() || '',
+          status: isDone ? 'completed' : '',
+          episodeCount: doc.querySelectorAll('ul.novel-eps li[data-ep]').length,
+          thumbnailUrl: doc.querySelector('.nd-summary img, .hero-v2-cover img')?.src || '',
+          platform: '',
+          paid: paidType
+        }
+      }));
+    })
+    .catch(e => {
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message }));
+    });
+})(); true;`
+
 export default function App() {
   const webviewRef = useRef<WebView>(null)
   const readerWebviewRef = useRef<WebView>(null)
@@ -265,6 +300,7 @@ export default function App() {
   const [isLoadingNextChapter, setIsLoadingNextChapter] = useState(false)
   const loadingNextChapterRef = useRef(false)
   const appendEpisodeRef = useRef<Episode | null>(null)
+  const pendingFavoriteRef = useRef<{ id: string, title: string } | null>(null)
   const [readHistory, setReadHistory] = useState<Record<string, Episode>>({})
   const [readEpisodes, setReadEpisodes] = useState<Record<string, boolean>>({})
   const [favorites, setFavorites] = useState<Novel[]>([])
@@ -458,6 +494,11 @@ export default function App() {
     } catch (e) { console.log(e) }
   }
 
+  const addHistoryItemToFavorites = (item: Novel) => {
+    pendingFavoriteRef.current = { id: item.id, title: item.title }
+    webviewRef.current?.injectJavaScript(makeFetchNovelInfoJS(item.id))
+  }
+
   const handleSearch = () => {
     const targetStatus = novelStatus === 'favorites' ? 'ongoing-or-hiatus' : novelStatus
     setNovelStatus(targetStatus)
@@ -507,9 +548,13 @@ export default function App() {
     reloadNovels(novelStatus, nextGenres, nextPlatforms, nextTags, appliedSearchQuery, novelSort)
   }
 
-  const saveReadHistory = async (novelId: string, episode: Episode, novelTitle?: string) => {
+  const saveReadHistory = async (novelId: string, episode: Episode, novel?: Novel) => {
     try {
-      const entry = novelTitle ? { ...episode, novelTitle, readAt: Date.now() } : { ...episode, readAt: Date.now() }
+      const entry: any = { ...episode, readAt: Date.now() }
+      if (novel) {
+        entry.novelTitle = novel.title
+        entry.novelInfo = novel
+      }
       const newHistory = { ...readHistory, [novelId]: entry }
       setReadHistory(newHistory)
       await AsyncStorage.setItem('novelReadHistory', JSON.stringify(newHistory))
@@ -636,7 +681,23 @@ export default function App() {
         if (msg.episode && msg.text && msg.text !== '본문을 불러오지 못했습니다.') {
           setReaderChapters(prev => [...prev, { episode: msg.episode, text: msg.text }])
         }
+      } else if (msg.type === 'novelInfo') {
+        if (pendingFavoriteRef.current && pendingFavoriteRef.current.id === msg.data.id) {
+          const pending = pendingFavoriteRef.current
+          pendingFavoriteRef.current = null
+          const newNovel: Novel = {
+            ...msg.data,
+            title: msg.data.title || pending.title
+          }
+          setFavorites(prev => {
+            if (prev.some(fav => fav.id === newNovel.id)) return prev
+            const updated = [...prev, newNovel]
+            AsyncStorage.setItem('novelFavorites', JSON.stringify(updated)).catch(e => console.log(e))
+            return updated
+          })
+        }
       } else if (msg.type === 'error') {
+        pendingFavoriteRef.current = null
         setIsMoreLoading(false)
         setHasMore(false)
         if (step === 'loading') setStep('list')
@@ -731,7 +792,7 @@ export default function App() {
   }
 
   const openReader = (episode: Episode) => {
-    if (selectedNovel) saveReadHistory(selectedNovel.id, episode, selectedNovel.title)
+    if (selectedNovel) saveReadHistory(selectedNovel.id, episode, selectedNovel)
     setSelectedEpisode(episode)
     setStep('loading')
     setReaderText('')
@@ -789,8 +850,9 @@ export default function App() {
         .sort((a, b) => ((b[1] as any).readAt || 0) - ((a[1] as any).readAt || 0))
         .map(([novelId, ep]) => {
           const found = favorites.find(f => f.id === novelId)
-          const title = found?.title || (ep as any).novelTitle || novelId
-          return found || { id: novelId, title, author: '', status: '', episodeCount: 0, genre: '', thumbnailUrl: '', platform: '', paid: '' }
+          const historyNovel = (ep as any).novelInfo as Novel | undefined
+          const title = found?.title || historyNovel?.title || (ep as any).novelTitle || novelId
+          return found || historyNovel || { id: novelId, title, author: '', status: '', episodeCount: 0, genre: '', thumbnailUrl: '', platform: '', paid: '' }
         }).filter(Boolean)
     : novels
 
@@ -1285,7 +1347,8 @@ export default function App() {
                     await AsyncStorage.setItem('novelReadEpisodes', JSON.stringify(newReadEpisodes))
                     const lastEp = [...episodes].sort((a, b) => parseInt(b.num) - parseInt(a.num))[0]
                     if (lastEp) {
-                      const newHistory = { ...readHistory, [selectedNovel.id]: lastEp }
+                      const entry: any = { ...lastEp, readAt: Date.now(), novelTitle: selectedNovel.title, novelInfo: selectedNovel }
+                      const newHistory = { ...readHistory, [selectedNovel.id]: entry }
                       setReadHistory(newHistory)
                       await AsyncStorage.setItem('novelReadHistory', JSON.stringify(newHistory))
                     }
@@ -1614,7 +1677,15 @@ export default function App() {
                       ) : null}
                     </View>
                   </TouchableOpacity>
-                  <TouchableOpacity style={styles.favoriteListBtn} onPress={() => toggleFavorite(item)}>
+                  <TouchableOpacity style={styles.favoriteListBtn} onPress={() => {
+                    if (isFav) {
+                      toggleFavorite(item)
+                    } else if (novelStatus === 'history' && !item.thumbnailUrl && !item.episodeCount) {
+                      addHistoryItemToFavorites(item)
+                    } else {
+                      toggleFavorite(item)
+                    }
+                  }}>
                     <Text style={{ fontSize: 20 }}>{isFav ? '⭐' : '☆'}</Text>
                   </TouchableOpacity>
                   {novelStatus === 'history' && (
