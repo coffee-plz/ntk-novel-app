@@ -330,6 +330,7 @@ export default function App() {
   const [downloadedNovels, setDownloadedNovels] = useState<Record<string, { novel: Novel, episodes: Record<string, { id: string, num: string, title: string, fileName: string, savedAt: number }> }>>({})
   const [readerLoadFailed, setReaderLoadFailed] = useState(false)
   const [isZipping, setIsZipping] = useState(false)
+  const [isOfflineMode, setIsOfflineMode] = useState(false)
   
   const authPanelAnim = useRef(new Animated.Value(height)).current
   const [webViewCustomUA] = useState(
@@ -906,12 +907,28 @@ export default function App() {
     setSelectedNovel(novel)
     setStep('loading')
     setNovelDetail(null)
+    setIsOfflineMode(false)
     if (!(novel.id in downloadEnabled)) {
       askDownloadPreference(novel)
     }
     setTimeout(() => {
       webviewRef.current?.injectJavaScript(makeFetchEpisodesJS(novel.id))
     }, 100)
+  }
+
+  const viewDownloadedEpisodes = (novel: Novel) => {
+    const entry = downloadedNovels[novel.id]
+    const eps: Episode[] = entry
+      ? Object.values(entry.episodes)
+          .sort((a, b) => (parseFloat(b.num.replace(/[^0-9.]/g, '')) || 0) - (parseFloat(a.num.replace(/[^0-9.]/g, '')) || 0))
+          .map(e => ({ id: e.id, num: e.num, title: e.title, date: '', href: '', paid: '' as const, platform: '' }))
+      : []
+    readerUrlRef.current = ''
+    setSelectedNovel(novel)
+    setEpisodes(eps)
+    setNovelDetail(null)
+    setIsOfflineMode(true)
+    setStep('episodes')
   }
 
   const goBackToList = () => {
@@ -937,6 +954,35 @@ export default function App() {
     const url = episode.href.startsWith('http') ? episode.href : `${baseDomain}${episode.href}`
     readerUrlRef.current = url
     setClearCacheKey(prev => prev + 1)
+  }
+
+  const openDownloadedReader = async (episode: Episode) => {
+    if (!selectedNovel) return
+    saveReadHistory(selectedNovel.id, episode, selectedNovel)
+    setSelectedEpisode(episode)
+    setReaderChapters([])
+    setReaderLoadFailed(false)
+    setShowReaderUI(true)
+    readerUrlRef.current = ''
+    setStep('loading')
+    try {
+      const meta = downloadedNovels[selectedNovel.id]?.episodes[episode.id]
+      if (!meta) throw new Error('저장된 파일 정보를 찾을 수 없습니다.')
+      const dir = `${FileSystem.documentDirectory}downloads/${selectedNovel.id}/`
+      const text = await FileSystem.readAsStringAsync(dir + meta.fileName, { encoding: 'utf8' })
+      setReaderText(text)
+      setScrollProgress(0)
+      setStep('reader')
+    } catch (e) {
+      setReaderText('')
+      setReaderLoadFailed(true)
+      setStep('reader')
+    }
+  }
+
+  const goToEpisode = (episode: Episode) => {
+    if (isOfflineMode) openDownloadedReader(episode)
+    else openReader(episode)
   }
 
   const handleScrollEvent = (event: any) => {
@@ -1252,7 +1298,7 @@ export default function App() {
                 <Text style={[{ fontSize: 15, marginBottom: 16 }, isDarkMode && styles.textDark]}>본문을 불러오지 못했습니다.</Text>
                 <TouchableOpacity
                   style={[styles.navButton, { marginBottom: 12 }]}
-                  onPress={() => openReader(selectedEpisode)}
+                  onPress={() => goToEpisode(selectedEpisode)}
                 >
                   <Text style={styles.navButtonText}>다시 시도</Text>
                 </TouchableOpacity>
@@ -1304,6 +1350,7 @@ export default function App() {
                 <Text numberOfLines={1} style={[styles.readerHeaderTitle, isDarkMode && styles.textDark]}>
                   {selectedEpisode.num} {selectedEpisode.title}
                 </Text>
+                {!isOfflineMode && (
                 <TouchableOpacity
                   style={{ paddingHorizontal: 6, paddingVertical: 6 }}
                   onPress={() => {
@@ -1318,6 +1365,7 @@ export default function App() {
                 >
                   <Text style={{ fontSize: 16 }}>🌐</Text>
                 </TouchableOpacity>
+                )}
                 <TouchableOpacity
                   style={{ paddingHorizontal: 10, paddingVertical: 6 }}
                   onPress={() => {
@@ -1406,20 +1454,20 @@ export default function App() {
                   <TouchableOpacity
                     style={[styles.navButton, !hasPrev && styles.disabledBtn, !hasPrev && isDarkMode && styles.disabledBtnDark]}
                     disabled={!hasPrev}
-                    onPress={() => openReader(episodes[currentEpIndex + 1])}
+                    onPress={() => goToEpisode(episodes[currentEpIndex + 1])}
                   >
                     <Text style={[styles.navButtonText, !hasPrev && styles.disabledBtnText]}>이전화</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={[styles.navButton, isDarkMode && styles.btnDarkGrey]}
-                    onPress={() => { if (selectedEpisode) openReader(selectedEpisode) }}
+                    onPress={() => { if (selectedEpisode) goToEpisode(selectedEpisode) }}
                   >
                     <Text style={[styles.navButtonText, isDarkMode && styles.textDark]}>🔄</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={[styles.navButton, !hasNext && styles.disabledBtn, !hasNext && isDarkMode && styles.disabledBtnDark]}
                     disabled={!hasNext}
-                    onPress={() => openReader(episodes[currentEpIndex - 1])}
+                    onPress={() => goToEpisode(episodes[currentEpIndex - 1])}
                   >
                     <Text style={[styles.navButtonText, !hasNext && styles.disabledBtnText]}>다음화</Text>
                   </TouchableOpacity>
@@ -1458,6 +1506,7 @@ export default function App() {
               </Text>
 
               <View style={{ flexDirection: 'row', alignItems: 'center', height: 60 }}>
+                {!isOfflineMode && (
                 <TouchableOpacity 
                   style={{ width: 40, height: 40, justifyContent: 'center', alignItems: 'center' }} 
                   onPress={() => {
@@ -1469,6 +1518,7 @@ export default function App() {
                 >
                   <Text style={{ fontSize: 20 }}>🌐</Text>
                 </TouchableOpacity>
+                )}
                 <TouchableOpacity 
                   style={{ width: 40, height: 40, justifyContent: 'center', alignItems: 'center' }} 
                   onPress={() => toggleFavorite(selectedNovel)}
@@ -1557,16 +1607,19 @@ export default function App() {
                     {novelDetail.tags ? <Text style={styles.tagsText}>{novelDetail.tags}</Text> : null}
                   </View>
                 )}
+                {isOfflineMode && (
+                  <Text style={{ marginTop: 8, fontSize: 12, color: '#888' }}>📥 저장된 파일에서 바로 불러오는 오프라인 보기입니다.</Text>
+                )}
               </View>
               <View style={styles.actionRow}>
                 <TouchableOpacity style={[styles.actionButton, isDarkMode && styles.btnDarkGrey]} onPress={() => {
                   const firstEp = [...episodes].sort((a, b) => parseInt(a.num) - parseInt(b.num))[0]
-                  if (firstEp) openReader(firstEp)
+                  if (firstEp) goToEpisode(firstEp)
                 }}>
                   <Text style={[styles.actionButtonText, isDarkMode && styles.textDark]}>1화부터</Text>
                 </TouchableOpacity>
-                {readHistory[selectedNovel.id] && (
-                  <TouchableOpacity style={[styles.actionButton, styles.resumeButton]} onPress={() => openReader(readHistory[selectedNovel.id])}>
+                {readHistory[selectedNovel.id] && (!isOfflineMode || downloadedNovels[selectedNovel.id]?.episodes[readHistory[selectedNovel.id].id]) && (
+                  <TouchableOpacity style={[styles.actionButton, styles.resumeButton]} onPress={() => goToEpisode(readHistory[selectedNovel.id])}>
                     <Text style={styles.resumeButtonText}>이어서 보기 ({readHistory[selectedNovel.id].num})</Text>
                   </TouchableOpacity>
                 )}
@@ -1577,7 +1630,7 @@ export default function App() {
                 const paidLabel = item.paid === 'free' ? null : item.paid === 'partial' ? '🔸' : item.paid === 'paid' ? '💎' : null
                 const paidStyle = item.paid === 'partial' ? styles.badgePartial : item.paid === 'paid' ? styles.badgePaid : null
                 return (
-                  <TouchableOpacity key={`ep_${item.id}_${index}`} style={[styles.card, isDarkMode && styles.borderDark]} onPress={() => openReader(item)}>
+                  <TouchableOpacity key={`ep_${item.id}_${index}`} style={[styles.card, isDarkMode && styles.borderDark]} onPress={() => goToEpisode(item)}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                       {isRead && <Text style={styles.readDot}>●</Text>}
                       <Text style={[styles.novelTitle, isDarkMode && styles.textDark, isLastRead && styles.readNovelTitle, { flex: 1 }]}>
@@ -1781,7 +1834,7 @@ export default function App() {
                 const isOn = !!downloadEnabled[item.id]
                 return (
                   <View style={[styles.cardContainer, isDarkMode && styles.borderDark]}>
-                    <TouchableOpacity style={{ flex: 1, padding: 16 }} onPress={() => fetchEpisodes(item)}>
+                    <TouchableOpacity style={{ flex: 1, padding: 16 }} onPress={() => viewDownloadedEpisodes(item)}>
                       <Text style={[styles.novelTitle, isDarkMode && styles.textDark]}>{item.title}</Text>
                       <Text style={[styles.novelAuthor, isDarkMode && styles.textDarkGrey]}>
                         {item.author ? `${item.author} · ` : ''}저장된 화 {epCount}개{isOn ? ' · 자동저장 ON' : ' · 자동저장 OFF'}
