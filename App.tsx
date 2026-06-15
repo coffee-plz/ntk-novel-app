@@ -327,10 +327,17 @@ export default function App() {
   const [webViewReaderUrl, setWebViewReaderUrl] = useState('')
   const [webViewReaderTitle, setWebViewReaderTitle] = useState('')
   const [downloadEnabled, setDownloadEnabled] = useState<Record<string, boolean>>({})
-  const [downloadedNovels, setDownloadedNovels] = useState<Record<string, { novel: Novel, episodes: Record<string, { id: string, num: string, title: string, fileName: string, savedAt: number }> }>>({})
+  const [downloadedNovels, setDownloadedNovels] = useState<Record<string, { novel: Novel, episodes: Record<string, Episode & { fileName: string, savedAt: number }> }>>({})
   const [readerLoadFailed, setReaderLoadFailed] = useState(false)
   const [isZipping, setIsZipping] = useState(false)
   const [isOfflineMode, setIsOfflineMode] = useState(false)
+  const [downloadOnlyEpisode, setDownloadOnlyEpisode] = useState<Episode | null>(null)
+  const [batchProgress, setBatchProgress] = useState<{ done: number, total: number } | null>(null)
+  const downloadQueueRef = useRef<Episode[]>([])
+  const isBatchActiveRef = useRef(false)
+  const batchDoneRef = useRef(0)
+  const batchTotalRef = useRef(0)
+  const batchFailedRef = useRef<Episode[]>([])
   
   const authPanelAnim = useRef(new Animated.Value(height)).current
   const [webViewCustomUA] = useState(
@@ -519,17 +526,6 @@ export default function App() {
     })
   }
 
-  const askDownloadPreference = (novel: Novel) => {
-    Alert.alert(
-      '다운로드 설정',
-      `'${novel.title}'을(를) 읽을 때마다 본문을 기기에 자동 저장할까요?\n나중에 '⋯' 메뉴에서 언제든 변경할 수 있습니다.`,
-      [
-        { text: '저장 안 함', style: 'cancel', onPress: () => setDownloadPreference(novel.id, false) },
-        { text: '저장함', onPress: () => setDownloadPreference(novel.id, true) },
-      ]
-    )
-  }
-
   const saveEpisodeToDownload = async (novel: Novel, episode: Episode, text: string) => {
     try {
       const dir = `${FileSystem.documentDirectory}downloads/${novel.id}/`
@@ -541,6 +537,12 @@ export default function App() {
       const safeTitle = (episode.title || '').replace(/[\/:*?"<>|]/g, '_')
       const fileName = `${safeNum}_${safeTitle}.txt`.replace(/^_+/, '')
       const filePath = dir + fileName
+
+      const existingMeta = downloadedNovels[novel.id]?.episodes[episode.id]
+      if (existingMeta && existingMeta.fileName !== fileName) {
+        await FileSystem.deleteAsync(dir + existingMeta.fileName, { idempotent: true })
+      }
+
       await FileSystem.writeAsStringAsync(filePath, text, { encoding: 'utf8' })
 
       setDownloadedNovels(prev => {
@@ -551,7 +553,7 @@ export default function App() {
             novel: { ...existing.novel, ...novel },
             episodes: {
               ...existing.episodes,
-              [episode.id]: { id: episode.id, num: episode.num, title: episode.title, fileName, savedAt: Date.now() }
+              [episode.id]: { ...episode, fileName, savedAt: Date.now() }
             }
           }
         }
@@ -559,6 +561,30 @@ export default function App() {
         return updated
       })
     } catch (e) { console.log('다운로드 저장 오류', e) }
+  }
+
+  const deleteEpisodeDownload = async (novelId: string, episodeId: string) => {
+    try {
+      const entry = downloadedNovels[novelId]
+      const meta = entry?.episodes[episodeId]
+      if (!entry || !meta) return
+      const dir = `${FileSystem.documentDirectory}downloads/${novelId}/`
+      await FileSystem.deleteAsync(dir + meta.fileName, { idempotent: true })
+      setDownloadedNovels(prev => {
+        const existing = prev[novelId]
+        if (!existing) return prev
+        const newEpisodes = { ...existing.episodes }
+        delete newEpisodes[episodeId]
+        const updated = { ...prev }
+        if (Object.keys(newEpisodes).length === 0) {
+          delete updated[novelId]
+        } else {
+          updated[novelId] = { ...existing, episodes: newEpisodes }
+        }
+        AsyncStorage.setItem('downloadedNovelsMeta', JSON.stringify(updated)).catch(e => console.log(e))
+        return updated
+      })
+    } catch (e) { console.log(e) }
   }
 
   const shareNovelZip = async (novelId: string) => {
@@ -773,7 +799,27 @@ export default function App() {
         setStep('episodes')
       } else if (msg.type === 'reader') {
         readerUrlRef.current = ''
-        if (appendEpisodeRef.current) {
+        if (downloadOnlyEpisode) {
+          const ep = downloadOnlyEpisode
+          setDownloadOnlyEpisode(null)
+          const ok = !!(msg.text && msg.text !== '본문을 불러오지 못했습니다.' && selectedNovel)
+          if (ok && selectedNovel) {
+            saveEpisodeToDownload(selectedNovel, ep, msg.text)
+          }
+          if (isBatchActiveRef.current) {
+            batchDoneRef.current += 1
+            if (!ok) batchFailedRef.current.push(ep)
+            setBatchProgress({ done: batchDoneRef.current, total: batchTotalRef.current })
+            setTimeout(() => processBatchQueue(), 350)
+          } else {
+            if (ok) {
+              Alert.alert('다운로드 완료', `${ep.num} ${ep.title}\n저장되었습니다.`)
+            } else {
+              Alert.alert('다운로드 실패', `${ep.num} ${ep.title}\n본문을 불러오지 못했습니다. 다시 시도해주세요.`)
+            }
+            setStep('episodes')
+          }
+        } else if (appendEpisodeRef.current) {
           const ep = appendEpisodeRef.current
           appendEpisodeRef.current = null
           setIsLoadingNextChapter(false)
@@ -830,7 +876,19 @@ export default function App() {
         pendingFavoriteRef.current = null
         setIsMoreLoading(false)
         setHasMore(false)
-        if (step === 'loading') setStep('list')
+        if (downloadOnlyEpisode) {
+          const ep = downloadOnlyEpisode
+          setDownloadOnlyEpisode(null)
+          if (isBatchActiveRef.current) {
+            batchDoneRef.current += 1
+            batchFailedRef.current.push(ep)
+            setBatchProgress({ done: batchDoneRef.current, total: batchTotalRef.current })
+            setTimeout(() => processBatchQueue(), 350)
+          } else {
+            Alert.alert('다운로드 실패', `${ep.num} ${ep.title}\n오류가 발생했습니다. 다시 시도해주세요.`)
+            setStep('episodes')
+          }
+        } else if (step === 'loading') setStep('list')
       }
     } catch (e) { console.log('파싱 에러', e) }
   }
@@ -908,9 +966,6 @@ export default function App() {
     setStep('loading')
     setNovelDetail(null)
     setIsOfflineMode(false)
-    if (!(novel.id in downloadEnabled)) {
-      askDownloadPreference(novel)
-    }
     setTimeout(() => {
       webviewRef.current?.injectJavaScript(makeFetchEpisodesJS(novel.id))
     }, 100)
@@ -921,7 +976,15 @@ export default function App() {
     const eps: Episode[] = entry
       ? Object.values(entry.episodes)
           .sort((a, b) => (parseFloat(b.num.replace(/[^0-9.]/g, '')) || 0) - (parseFloat(a.num.replace(/[^0-9.]/g, '')) || 0))
-          .map(e => ({ id: e.id, num: e.num, title: e.title, date: '', href: '', paid: '' as const, platform: '' }))
+          .map(e => ({
+            id: e.id,
+            num: e.num,
+            title: e.title,
+            date: e.date || '',
+            href: e.href || '',
+            paid: (e.paid || '') as Episode['paid'],
+            platform: e.platform || ''
+          }))
       : []
     readerUrlRef.current = ''
     setSelectedNovel(novel)
@@ -930,6 +993,26 @@ export default function App() {
     setIsOfflineMode(true)
     setStep('episodes')
   }
+
+  useEffect(() => {
+    if (isOfflineMode && selectedNovel && step === 'episodes') {
+      const entry = downloadedNovels[selectedNovel.id]
+      const eps: Episode[] = entry
+        ? Object.values(entry.episodes)
+            .sort((a, b) => (parseFloat(b.num.replace(/[^0-9.]/g, '')) || 0) - (parseFloat(a.num.replace(/[^0-9.]/g, '')) || 0))
+            .map(e => ({
+              id: e.id,
+              num: e.num,
+              title: e.title,
+              date: e.date || '',
+              href: e.href || '',
+              paid: (e.paid || '') as Episode['paid'],
+              platform: e.platform || ''
+            }))
+        : []
+      setEpisodes(eps)
+    }
+  }, [downloadedNovels])
 
   const goBackToList = () => {
     setStep('list')
@@ -983,6 +1066,115 @@ export default function App() {
   const goToEpisode = (episode: Episode) => {
     if (isOfflineMode) openDownloadedReader(episode)
     else openReader(episode)
+  }
+
+  const downloadEpisodeOnly = (episode: Episode) => {
+    if (!selectedNovel) return
+    if (!episode.href) {
+      Alert.alert('오류', '이 화의 원본 링크 정보가 없어 새로 받을 수 없습니다.')
+      return
+    }
+    setDownloadOnlyEpisode(episode)
+    setReaderLoadFailed(false)
+    appendEpisodeRef.current = null
+    loadingNextChapterRef.current = false
+    setStep('loading')
+    const url = episode.href.startsWith('http') ? episode.href : `${baseDomain}${episode.href}`
+    readerUrlRef.current = url
+    setClearCacheKey(prev => prev + 1)
+  }
+
+  const redownloadEpisode = async (episode: Episode) => {
+    if (!selectedNovel) return
+    if (!episode.href) {
+      Alert.alert('오류', '이 화의 원본 링크 정보가 없어 다시 받을 수 없습니다. 목록에서 새로 읽으면 다시 저장됩니다.')
+      return
+    }
+    await deleteEpisodeDownload(selectedNovel.id, episode.id)
+    downloadEpisodeOnly(episode)
+  }
+
+  const processBatchQueue = () => {
+    if (!isBatchActiveRef.current) return
+    const next = downloadQueueRef.current.shift()
+    if (!next) {
+      finishBatchDownload()
+      return
+    }
+    setDownloadOnlyEpisode(next)
+    setReaderLoadFailed(false)
+    appendEpisodeRef.current = null
+    loadingNextChapterRef.current = false
+    setStep('loading')
+    const url = next.href.startsWith('http') ? next.href : `${baseDomain}${next.href}`
+    readerUrlRef.current = url
+    setClearCacheKey(prev => prev + 1)
+  }
+
+  const finishBatchDownload = () => {
+    isBatchActiveRef.current = false
+    const done = batchDoneRef.current
+    const total = batchTotalRef.current
+    const failed = batchFailedRef.current.length
+    setBatchProgress(null)
+    setStep('episodes')
+    Alert.alert(
+      '전체 다운로드 완료',
+      `${done - failed}/${total}화 저장 완료${failed > 0 ? `\n실패: ${failed}화 (해당 화의 🔄 버튼으로 재시도해주세요)` : ''}`
+    )
+  }
+
+  const cancelBatchDownload = () => {
+    isBatchActiveRef.current = false
+    downloadQueueRef.current = []
+    readerUrlRef.current = ''
+    setDownloadOnlyEpisode(null)
+    const done = batchDoneRef.current
+    const total = batchTotalRef.current
+    setBatchProgress(null)
+    setStep('episodes')
+    Alert.alert('다운로드 중단됨', `${done}/${total}화까지 받은 상태에서 중단했습니다.`)
+  }
+
+  const startBatchDownload = (eps: Episode[]) => {
+    const targets = eps.filter(ep => !!ep.href)
+    if (targets.length === 0) {
+      Alert.alert('알림', '받을 수 있는 화가 없습니다.')
+      return
+    }
+    downloadQueueRef.current = [...targets]
+    batchTotalRef.current = targets.length
+    batchDoneRef.current = 0
+    batchFailedRef.current = []
+    isBatchActiveRef.current = true
+    setBatchProgress({ done: 0, total: targets.length })
+    processBatchQueue()
+  }
+
+  const confirmBatchDownload = () => {
+    if (!selectedNovel || episodes.length === 0) {
+      Alert.alert('알림', '에피소드 목록이 없습니다.')
+      return
+    }
+    const downloadable = episodes.filter(ep => !!ep.href)
+    const notDownloaded = downloadable.filter(ep => !downloadedNovels[selectedNovel.id]?.episodes[ep.id])
+    if (downloadable.length === 0) {
+      Alert.alert('알림', '받을 수 있는 화 정보가 없습니다.')
+      return
+    }
+    const buttons: any[] = [{ text: '취소', style: 'cancel' }]
+    if (notDownloaded.length > 0 && notDownloaded.length < downloadable.length) {
+      buttons.push({ text: `안 받은 ${notDownloaded.length}화만`, onPress: () => startBatchDownload(notDownloaded) })
+    }
+    buttons.push({
+      text: notDownloaded.length === downloadable.length ? `전체 ${downloadable.length}화 받기` : '전체 다시 받기',
+      onPress: () => startBatchDownload(downloadable)
+    })
+    Alert.alert(
+      '전체 다운로드',
+      `총 ${downloadable.length}화 중 ${notDownloaded.length}화가 아직 저장되지 않았습니다.\n화 수가 많으면 시간이 오래 걸릴 수 있습니다.`,
+      buttons
+    )
   }
 
   const handleScrollEvent = (event: any) => {
@@ -1276,12 +1468,27 @@ export default function App() {
         {step === 'loading' && (
           <View style={[styles.center, { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode ? 'rgba(18,18,18,0.3)' : 'rgba(255,255,255,0.3)' }]}>
             <ActivityIndicator size="large" color="#007AFF" />
-            <Text style={[{ marginTop: 12 }, isDarkMode && styles.textDark]}>데이터 로딩 중...</Text>
-            {readerUrlRef.current ? (
+            <Text style={[{ marginTop: 12 }, isDarkMode && styles.textDark]}>
+              {downloadOnlyEpisode ? `${downloadOnlyEpisode.num} ${downloadOnlyEpisode.title} 다운로드 중...` : '데이터 로딩 중...'}
+            </Text>
+            {batchProgress && (
+              <Text style={[{ marginTop: 6, fontSize: 13, color: '#007AFF', fontWeight: '600' }]}>
+                전체 다운로드 {batchProgress.done}/{batchProgress.total}
+              </Text>
+            )}
+            {batchProgress ? (
+              <TouchableOpacity
+                style={[styles.loadingBackBtn, isDarkMode && styles.btnDarkGrey]}
+                onPress={cancelBatchDownload}
+              >
+                <Text style={[styles.loadingBackBtnText, isDarkMode && styles.textDark]}>■ 중단</Text>
+              </TouchableOpacity>
+            ) : readerUrlRef.current ? (
               <TouchableOpacity
                 style={[styles.loadingBackBtn, isDarkMode && styles.btnDarkGrey]}
                 onPress={() => {
                   readerUrlRef.current = ''
+                  setDownloadOnlyEpisode(null)
                   setStep('episodes')
                 }}
               >
@@ -1578,6 +1785,19 @@ export default function App() {
                       {downloadEnabled[selectedNovel.id] ? '💾 자동 다운로드 끄기' : '💾 자동 다운로드 켜기'}
                     </Text>
                   </TouchableOpacity>
+                  {!isOfflineMode && (
+                    <>
+                      <View style={[styles.epMenuDivider, isDarkMode && styles.borderDark]} />
+                      <TouchableOpacity style={styles.epMenuItem} onPress={() => {
+                        setShowEpMenu(false)
+                        confirmBatchDownload()
+                      }}>
+                        <Text style={[styles.epMenuItemText, isDarkMode && styles.textDark]}>
+                          📦 전체 에피소드 다운로드
+                        </Text>
+                      </TouchableOpacity>
+                    </>
+                  )}
                 </View>
               </TouchableOpacity>
             </Modal>
@@ -1629,6 +1849,7 @@ export default function App() {
                 const isLastRead = readHistory[selectedNovel.id]?.id === item.id
                 const paidLabel = item.paid === 'free' ? null : item.paid === 'partial' ? '🔸' : item.paid === 'paid' ? '💎' : null
                 const paidStyle = item.paid === 'partial' ? styles.badgePartial : item.paid === 'paid' ? styles.badgePaid : null
+                const isDownloaded = !!downloadedNovels[selectedNovel.id]?.episodes[item.id]
                 return (
                   <TouchableOpacity key={`ep_${item.id}_${index}`} style={[styles.card, isDarkMode && styles.borderDark]} onPress={() => goToEpisode(item)}>
                     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -1640,6 +1861,38 @@ export default function App() {
                         <View style={[styles.paidBadge, paidStyle]}>
                           <Text style={styles.paidBadgeText}>{paidLabel}</Text>
                         </View>
+                      )}
+                      {!isOfflineMode && (
+                        <TouchableOpacity
+                          style={styles.epDownloadBtn}
+                          onPress={() => {
+                            if (isDownloaded) {
+                              Alert.alert('다시 받기', `${item.num} ${item.title}\n이미 저장된 화입니다. 다시 받을까요?`, [
+                                { text: '취소', style: 'cancel' },
+                                { text: '다시 받기', onPress: () => downloadEpisodeOnly(item) }
+                              ])
+                            } else {
+                              downloadEpisodeOnly(item)
+                            }
+                          }}
+                        >
+                          <Text style={{ fontSize: 14 }}>{isDownloaded ? '✅' : '📥'}</Text>
+                        </TouchableOpacity>
+                      )}
+                      {isOfflineMode && (
+                        <>
+                          <TouchableOpacity style={styles.epDownloadBtn} onPress={() => redownloadEpisode(item)}>
+                            <Text style={{ fontSize: 14 }}>🔄</Text>
+                          </TouchableOpacity>
+                          <TouchableOpacity style={styles.epDownloadBtn} onPress={() => {
+                            Alert.alert('삭제', `${item.num} ${item.title}\n저장된 파일을 삭제할까요?`, [
+                              { text: '취소', style: 'cancel' },
+                              { text: '삭제', style: 'destructive', onPress: () => deleteEpisodeDownload(selectedNovel.id, item.id) }
+                            ])
+                          }}>
+                            <Text style={{ fontSize: 14, color: '#FF3B30' }}>🗑</Text>
+                          </TouchableOpacity>
+                        </>
                       )}
                     </View>
                     <TouchableOpacity>
@@ -2137,6 +2390,7 @@ const styles = StyleSheet.create({
   epMenuItem: { paddingHorizontal: 18, paddingVertical: 14 },
   epMenuItemText: { fontSize: 15, fontWeight: '500', color: '#333' },
   epMenuDivider: { height: 1, backgroundColor: '#eee', marginHorizontal: 8 },
+  epDownloadBtn: { paddingHorizontal: 6, paddingVertical: 2 },
   tabScrollRow: { maxHeight: 44, backgroundColor: '#f5f5f5', borderBottomWidth: 1, borderBottomColor: '#eee' },
   chapterDivider: { flexDirection: 'row', alignItems: 'center', marginVertical: 32, paddingHorizontal: 8 },
   chapterDividerDark: {},
