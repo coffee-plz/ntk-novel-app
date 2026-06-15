@@ -7,6 +7,7 @@ import { WebView } from 'react-native-webview'
 import { useRef, useState, useEffect } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import Slider from '@react-native-community/slider'
+import JSZip from 'jszip'
 
 const { width, height } = Dimensions.get('window');
 
@@ -325,6 +326,10 @@ export default function App() {
   const [showWebViewReader, setShowWebViewReader] = useState(false)
   const [webViewReaderUrl, setWebViewReaderUrl] = useState('')
   const [webViewReaderTitle, setWebViewReaderTitle] = useState('')
+  const [downloadEnabled, setDownloadEnabled] = useState<Record<string, boolean>>({})
+  const [downloadedNovels, setDownloadedNovels] = useState<Record<string, { novel: Novel, episodes: Record<string, { id: string, num: string, title: string, fileName: string, savedAt: number }> }>>({})
+  const [readerLoadFailed, setReaderLoadFailed] = useState(false)
+  const [isZipping, setIsZipping] = useState(false)
   
   const authPanelAnim = useRef(new Animated.Value(height)).current
   const [webViewCustomUA] = useState(
@@ -348,7 +353,7 @@ export default function App() {
   }, [step])
 
   const handleRefresh = () => {
-    if (novelStatus === 'favorites' || novelStatus === 'history') {
+    if (novelStatus === 'favorites' || novelStatus === 'history' || novelStatus === 'downloads') {
       if (novelStatus === 'favorites') refreshUnreadCounts()
       setIsRefreshing(false)
       return
@@ -431,6 +436,12 @@ export default function App() {
 
         const savedFavorites = await AsyncStorage.getItem('novelFavorites')
         if (savedFavorites) setFavorites(JSON.parse(savedFavorites))
+
+        const savedDownloadEnabled = await AsyncStorage.getItem('novelDownloadEnabled')
+        if (savedDownloadEnabled) setDownloadEnabled(JSON.parse(savedDownloadEnabled))
+
+        const savedDownloadedNovels = await AsyncStorage.getItem('downloadedNovelsMeta')
+        if (savedDownloadedNovels) setDownloadedNovels(JSON.parse(savedDownloadedNovels))
       } catch (e) { console.log(e) }
     })()
   }, [])
@@ -451,7 +462,7 @@ export default function App() {
     search: string,
     sort: string = novelSort
   ) => {
-    if (status === 'favorites') {
+    if (status === 'favorites' || status === 'downloads') {
       setStep('list')
       return
     }
@@ -465,7 +476,7 @@ export default function App() {
   const switchStatus = (status: string) => {
     if (status === novelStatus) return
     setNovelStatus(status)
-    if (status === 'favorites' || status === 'history') {
+    if (status === 'favorites' || status === 'history' || status === 'downloads') {
       setStep('list')
       return
     }
@@ -497,6 +508,107 @@ export default function App() {
   const addHistoryItemToFavorites = (item: Novel) => {
     pendingFavoriteRef.current = { id: item.id, title: item.title }
     webviewRef.current?.injectJavaScript(makeFetchNovelInfoJS(item.id))
+  }
+
+  const setDownloadPreference = async (novelId: string, enabled: boolean) => {
+    setDownloadEnabled(prev => {
+      const updated = { ...prev, [novelId]: enabled }
+      AsyncStorage.setItem('novelDownloadEnabled', JSON.stringify(updated)).catch(e => console.log(e))
+      return updated
+    })
+  }
+
+  const askDownloadPreference = (novel: Novel) => {
+    Alert.alert(
+      '다운로드 설정',
+      `'${novel.title}'을(를) 읽을 때마다 본문을 기기에 자동 저장할까요?\n나중에 '⋯' 메뉴에서 언제든 변경할 수 있습니다.`,
+      [
+        { text: '저장 안 함', style: 'cancel', onPress: () => setDownloadPreference(novel.id, false) },
+        { text: '저장함', onPress: () => setDownloadPreference(novel.id, true) },
+      ]
+    )
+  }
+
+  const saveEpisodeToDownload = async (novel: Novel, episode: Episode, text: string) => {
+    try {
+      const dir = `${FileSystem.documentDirectory}downloads/${novel.id}/`
+      const dirInfo = await FileSystem.getInfoAsync(dir)
+      if (!dirInfo.exists) {
+        await FileSystem.makeDirectoryAsync(dir, { intermediates: true })
+      }
+      const safeNum = (episode.num || '').replace(/[\/:*?"<>|]/g, '_')
+      const safeTitle = (episode.title || '').replace(/[\/:*?"<>|]/g, '_')
+      const fileName = `${safeNum}_${safeTitle}.txt`.replace(/^_+/, '')
+      const filePath = dir + fileName
+      await FileSystem.writeAsStringAsync(filePath, text, { encoding: 'utf8' })
+
+      setDownloadedNovels(prev => {
+        const existing = prev[novel.id] || { novel, episodes: {} }
+        const updated = {
+          ...prev,
+          [novel.id]: {
+            novel: { ...existing.novel, ...novel },
+            episodes: {
+              ...existing.episodes,
+              [episode.id]: { id: episode.id, num: episode.num, title: episode.title, fileName, savedAt: Date.now() }
+            }
+          }
+        }
+        AsyncStorage.setItem('downloadedNovelsMeta', JSON.stringify(updated)).catch(e => console.log(e))
+        return updated
+      })
+    } catch (e) { console.log('다운로드 저장 오류', e) }
+  }
+
+  const shareNovelZip = async (novelId: string) => {
+    const entry = downloadedNovels[novelId]
+    if (!entry) return
+    setIsZipping(true)
+    try {
+      const dir = `${FileSystem.documentDirectory}downloads/${novelId}/`
+      const dirInfo = await FileSystem.getInfoAsync(dir)
+      if (!dirInfo.exists) {
+        Alert.alert('알림', '저장된 화가 없습니다.')
+        return
+      }
+      const files = await FileSystem.readDirectoryAsync(dir)
+      if (files.length === 0) {
+        Alert.alert('알림', '저장된 화가 없습니다.')
+        return
+      }
+      const zip = new JSZip()
+      for (const fileName of files) {
+        const content = await FileSystem.readAsStringAsync(dir + fileName, { encoding: 'utf8' })
+        zip.file(fileName, content)
+      }
+      const base64 = await zip.generateAsync({ type: 'base64', compression: 'DEFLATE' })
+      const zipFileName = `${entry.novel.title}.zip`.replace(/[\/:*?"<>|]/g, '_')
+      const zipPath = `${(FileSystem as any).cacheDirectory}${zipFileName}`
+      await FileSystem.writeAsStringAsync(zipPath, base64, { encoding: (FileSystem as any).EncodingType.Base64 })
+      const canShare = await Sharing.isAvailableAsync()
+      if (canShare) {
+        await Sharing.shareAsync(zipPath, { mimeType: 'application/zip', dialogTitle: zipFileName })
+      } else {
+        Alert.alert('오류', '파일 공유를 지원하지 않는 기기입니다.')
+      }
+    } catch (e: any) {
+      Alert.alert('오류', `압축 파일 생성에 실패했습니다.\n${e?.message || ''}`)
+    } finally {
+      setIsZipping(false)
+    }
+  }
+
+  const deleteNovelDownload = async (novelId: string) => {
+    try {
+      const dir = `${FileSystem.documentDirectory}downloads/${novelId}/`
+      await FileSystem.deleteAsync(dir, { idempotent: true })
+      setDownloadedNovels(prev => {
+        const updated = { ...prev }
+        delete updated[novelId]
+        AsyncStorage.setItem('downloadedNovelsMeta', JSON.stringify(updated)).catch(e => console.log(e))
+        return updated
+      })
+    } catch (e) { console.log(e) }
   }
 
   const handleSearch = () => {
@@ -667,12 +779,26 @@ export default function App() {
           loadingNextChapterRef.current = false
           if (msg.text && msg.text !== '본문을 불러오지 못했습니다.') {
             setReaderChapters(prev => [...prev, { episode: ep, text: msg.text }])
+            if (selectedNovel && downloadEnabled[selectedNovel.id]) {
+              saveEpisodeToDownload(selectedNovel, ep, msg.text)
+            }
           }
         } else if (!loadingNextChapterRef.current) {
-          setReaderText(msg.text)
-          setReaderChapters([])
-          setScrollProgress(0)
-          setStep('reader')
+          if (msg.text && msg.text !== '본문을 불러오지 못했습니다.') {
+            setReaderLoadFailed(false)
+            setReaderText(msg.text)
+            setReaderChapters([])
+            setScrollProgress(0)
+            setStep('reader')
+            if (selectedNovel && selectedEpisode && downloadEnabled[selectedNovel.id]) {
+              saveEpisodeToDownload(selectedNovel, selectedEpisode, msg.text)
+            }
+          } else {
+            setReaderLoadFailed(true)
+            setReaderText('')
+            setReaderChapters([])
+            setStep('reader')
+          }
         }
       } else if (msg.type === 'readerAppend') {
         appendEpisodeRef.current = null
@@ -680,6 +806,9 @@ export default function App() {
         loadingNextChapterRef.current = false
         if (msg.episode && msg.text && msg.text !== '본문을 불러오지 못했습니다.') {
           setReaderChapters(prev => [...prev, { episode: msg.episode, text: msg.text }])
+          if (selectedNovel && downloadEnabled[selectedNovel.id]) {
+            saveEpisodeToDownload(selectedNovel, msg.episode, msg.text)
+          }
         }
       } else if (msg.type === 'novelInfo') {
         if (pendingFavoriteRef.current && pendingFavoriteRef.current.id === msg.data.id) {
@@ -767,7 +896,7 @@ export default function App() {
   }
 
   const loadMoreNovels = () => {
-    if (novelStatus === 'favorites' || isMoreLoading || !hasMore || step !== 'list') return
+    if (novelStatus === 'favorites' || novelStatus === 'history' || novelStatus === 'downloads' || isMoreLoading || !hasMore || step !== 'list') return
     setIsMoreLoading(true)
     webviewRef.current?.injectJavaScript(makeFetchNovelsJS(page + 1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery, novelSort))
   }
@@ -777,6 +906,9 @@ export default function App() {
     setSelectedNovel(novel)
     setStep('loading')
     setNovelDetail(null)
+    if (!(novel.id in downloadEnabled)) {
+      askDownloadPreference(novel)
+    }
     setTimeout(() => {
       webviewRef.current?.injectJavaScript(makeFetchEpisodesJS(novel.id))
     }, 100)
@@ -797,6 +929,7 @@ export default function App() {
     setStep('loading')
     setReaderText('')
     setReaderChapters([])
+    setReaderLoadFailed(false)
     setIsLoadingNextChapter(false)
     loadingNextChapterRef.current = false
     appendEpisodeRef.current = null
@@ -845,6 +978,8 @@ export default function App() {
         if (favSort === 'unread') return (unreadCounts[b.id] || 0) - (unreadCounts[a.id] || 0)
         return 0
       })
+    : novelStatus === 'downloads'
+    ? Object.values(downloadedNovels).map(d => d.novel)
     : novelStatus === 'history'
     ? Object.entries(readHistory)
         .sort((a, b) => ((b[1] as any).readAt || 0) - ((a[1] as any).readAt || 0))
@@ -1112,6 +1247,20 @@ export default function App() {
 
         {step === 'reader' && selectedEpisode && (
           <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode ? '#121212' : '#fff' }}>
+            {readerLoadFailed ? (
+              <View style={styles.center}>
+                <Text style={[{ fontSize: 15, marginBottom: 16 }, isDarkMode && styles.textDark]}>본문을 불러오지 못했습니다.</Text>
+                <TouchableOpacity
+                  style={[styles.navButton, { marginBottom: 12 }]}
+                  onPress={() => openReader(selectedEpisode)}
+                >
+                  <Text style={styles.navButtonText}>다시 시도</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => setStep('episodes')}>
+                  <Text style={[{ fontSize: 14, color: '#007AFF' }]}>← 에피소드 목록으로</Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
             <ScrollView 
               ref={readerScrollRef}
               style={styles.readerScroll} 
@@ -1145,8 +1294,9 @@ export default function App() {
                 ))}
               </TouchableOpacity>
             </ScrollView>
+            )}
 
-            {showReaderUI && (
+            {showReaderUI && !readerLoadFailed && (
               <View style={[styles.readerHeaderBar, isDarkMode && styles.readerHeaderBarDark]}>
                 <TouchableOpacity style={styles.backBtn} onPress={() => setStep('episodes')}>
                   <Text style={styles.backText}>← 목록</Text>
@@ -1218,7 +1368,7 @@ export default function App() {
                 </TouchableOpacity>
               </View>
             )}
-            {showReaderUI && (
+            {showReaderUI && !readerLoadFailed && (
               <View style={[styles.bottomControlPanel, isDarkMode && styles.bottomControlPanelDark]}>
                 <View style={[styles.fontSizeControlRow, isDarkMode && styles.fontSizeControlRowDark]}>
                   <Text style={[styles.fontSizeLabel, isDarkMode && styles.textDark]}>글자 크기</Text>
@@ -1369,6 +1519,15 @@ export default function App() {
                   }}>
                     <Text style={[styles.epMenuItemText, { color: '#FF3B30' }]}>✕ 모두 안읽음 처리</Text>
                   </TouchableOpacity>
+                  <View style={[styles.epMenuDivider, isDarkMode && styles.borderDark]} />
+                  <TouchableOpacity style={styles.epMenuItem} onPress={() => {
+                    setShowEpMenu(false)
+                    setDownloadPreference(selectedNovel.id, !downloadEnabled[selectedNovel.id])
+                  }}>
+                    <Text style={[styles.epMenuItemText, isDarkMode && styles.textDark]}>
+                      {downloadEnabled[selectedNovel.id] ? '💾 자동 다운로드 끄기' : '💾 자동 다운로드 켜기'}
+                    </Text>
+                  </TouchableOpacity>
                 </View>
               </TouchableOpacity>
             </Modal>
@@ -1482,6 +1641,7 @@ export default function App() {
             {[
               { label: '내 서재', value: 'favorites' },
               { label: '히스토리', value: 'history' },
+              { label: '다운로드', value: 'downloads' },
               { label: '연재', value: 'ongoing-or-hiatus' },
               { label: '완결', value: 'completed' },
             ].map(tab => (
@@ -1515,7 +1675,7 @@ export default function App() {
             </View>
           )}
 
-          {novelStatus !== 'favorites' && novelStatus !== 'history' && (
+          {novelStatus !== 'favorites' && novelStatus !== 'history' && novelStatus !== 'downloads' && (
             <View style={[styles.sortBarRow, isDarkMode && styles.sortBarRowDark]}>
               {[
                 { label: '최신순', value: '' },
@@ -1535,6 +1695,8 @@ export default function App() {
             </View>
           )}
 
+          {novelStatus !== 'downloads' && (
+          <>
           <View style={styles.searchContainer}>
             <TextInput
               style={[styles.searchInput, isDarkMode && styles.searchInputDark]}
@@ -1595,13 +1757,15 @@ export default function App() {
               })}
             </ScrollView>
           )}
+          </>
+          )}
 
           <FlatList
             ref={listScrollRef}
-            key={viewMode}
+            key={`${viewMode}_${novelStatus === 'downloads' ? 'dl' : 'normal'}`}
             data={displayNovels}
             keyExtractor={(item, index) => `novel_${item.id}_${index}`}
-            numColumns={viewMode === 'thumbnail' ? 3 : 1}
+            numColumns={viewMode === 'thumbnail' && novelStatus !== 'downloads' ? 3 : 1}
             onScroll={e => { savedScrollOffset.current = e.nativeEvent.contentOffset.y }}
             scrollEventThrottle={16}
             refreshing={isRefreshing}
@@ -1610,6 +1774,33 @@ export default function App() {
               const isFav = favorites.some(fav => fav.id === item.id)
               const unread = unreadCounts[item.id] || 0
               const isCompleted = item.status === 'completed'
+
+              if (novelStatus === 'downloads') {
+                const entry = downloadedNovels[item.id]
+                const epCount = entry ? Object.keys(entry.episodes).length : 0
+                const isOn = !!downloadEnabled[item.id]
+                return (
+                  <View style={[styles.cardContainer, isDarkMode && styles.borderDark]}>
+                    <TouchableOpacity style={{ flex: 1, padding: 16 }} onPress={() => fetchEpisodes(item)}>
+                      <Text style={[styles.novelTitle, isDarkMode && styles.textDark]}>{item.title}</Text>
+                      <Text style={[styles.novelAuthor, isDarkMode && styles.textDarkGrey]}>
+                        {item.author ? `${item.author} · ` : ''}저장된 화 {epCount}개{isOn ? ' · 자동저장 ON' : ' · 자동저장 OFF'}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.favoriteListBtn} disabled={isZipping} onPress={() => shareNovelZip(item.id)}>
+                      <Text style={{ fontSize: 18 }}>{isZipping ? '⏳' : '📦'}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={[styles.favoriteListBtn, { paddingLeft: 0 }]} onPress={() => {
+                      Alert.alert('삭제', `'${item.title}'의 다운로드된 파일을 모두 삭제할까요?`, [
+                        { text: '취소', style: 'cancel' },
+                        { text: '삭제', style: 'destructive', onPress: () => deleteNovelDownload(item.id) }
+                      ])
+                    }}>
+                      <Text style={{ fontSize: 18, color: '#FF3B30' }}>🗑</Text>
+                    </TouchableOpacity>
+                  </View>
+                )
+              }
 
               if (viewMode === 'thumbnail') { 
                 return (
@@ -1704,7 +1895,9 @@ export default function App() {
             ListEmptyComponent={!isMoreLoading ? (
               <View style={styles.center}>
                 <Text style={{ marginTop: 40, color: '#999' }}>
-                  {novelStatus === 'favorites' ? '서재가 비어있습니다. 작품을 즐겨찾기(⭐) 해보세요!' : '검색 결과가 없습니다.'}
+                  {novelStatus === 'favorites' ? '서재가 비어있습니다. 작품을 즐겨찾기(⭐) 해보세요!' :
+                   novelStatus === 'downloads' ? '다운로드된 소설이 없습니다. 에피소드 목록에서 다운로드를 켜고 화를 읽으면 자동 저장됩니다.' :
+                   '검색 결과가 없습니다.'}
                 </Text>
               </View>
             ) : null}
