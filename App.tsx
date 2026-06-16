@@ -54,7 +54,7 @@ const FILTER_DATA = {
     { label: '빌런', value: '빌런' }, { label: '영지', value: '영지' }, { label: '던전', value: '던전' },
     { label: '좀비', value: '좀비' }, { label: '노예', value: '노예' }, { label: '상식개변', value: '상식개변' },
     { label: '유부녀', value: '유부녀' }, { label: '커뮤니티', value: '커뮤니티' }, { label: '마법', value: '마법' },
-    { label: '버튜버', value: '버튜버' }, { label: '이종족', value: '이종족' }
+    { label: '버튜버', value: '버튜버' }, { label: '이종족', value: '이종족' }, { label: '경영', value: '경영' }
   ]
 }
 
@@ -194,6 +194,30 @@ const makeFetchNovelsJS = (
 }
 
 const makeFetchEpisodesJS = (novelId: string) => `(function() {
+  function parseItems(doc) {
+    return Array.from(doc.querySelectorAll('ul.novel-eps li[data-ep]')).map(li => {
+      var a = li.querySelector('a');
+      var badge = li.querySelector('[class*="paid-badge--"]');
+      var paidType = '';
+      if (badge) {
+        var cn = badge.getAttribute('class') || '';
+        if (cn.indexOf('paid-badge--free') !== -1) paidType = 'free';
+        else if (cn.indexOf('paid-badge--partial') !== -1) paidType = 'partial';
+        else if (cn.indexOf('paid-badge--paid') !== -1) paidType = 'paid';
+      }
+      var metaSpans = Array.from(li.querySelectorAll('.nv-meta span'));
+      var platform = metaSpans.length > 0 ? metaSpans[0].innerText.trim() : '';
+      return {
+        id: li.getAttribute('data-ep'),
+        href: a ? a.getAttribute('href') : '',
+        num: li.querySelector('.ne-num')?.innerText.trim() || '',
+        title: li.querySelector('.ne-title')?.innerText.trim() || '',
+        date: li.querySelector('.ne-date')?.innerText.trim() || '',
+        paid: paidType,
+        platform: platform
+      };
+    });
+  }
   fetch('/novel/${novelId}')
     .then(r => r.text())
     .then(html => {
@@ -204,29 +228,35 @@ const makeFetchEpisodesJS = (novelId: string) => `(function() {
         thumbnail: doc.querySelector('.nd-summary img, .hero-v2-cover img')?.src || '',
         tags: Array.from(doc.querySelectorAll('.hero-v2-tag')).map(a => a.innerText.trim()).join(' ')
       };
-      var items = Array.from(doc.querySelectorAll('ul.novel-eps li[data-ep]')).map(li => {
-        var a = li.querySelector('a');
-        var badge = li.querySelector('[class*="paid-badge--"]');
-        var paidType = '';
-        if (badge) {
-          var cn = badge.getAttribute('class') || '';
-          if (cn.indexOf('paid-badge--free') !== -1) paidType = 'free';
-          else if (cn.indexOf('paid-badge--partial') !== -1) paidType = 'partial';
-          else if (cn.indexOf('paid-badge--paid') !== -1) paidType = 'paid';
-        }
-        var metaSpans = Array.from(li.querySelectorAll('.nv-meta span'));
-        var platform = metaSpans.length > 0 ? metaSpans[0].innerText.trim() : '';
-        return {
-          id: li.getAttribute('data-ep'),
-          href: a ? a.getAttribute('href') : '',
-          num: li.querySelector('.ne-num')?.innerText.trim() || '',
-          title: li.querySelector('.ne-title')?.innerText.trim() || '',
-          date: li.querySelector('.ne-date')?.innerText.trim() || '',
-          paid: paidType,
-          platform: platform
-        };
+      var allItems = parseItems(doc);
+      var lastPageLink = Array.from(doc.querySelectorAll('a[href*="epage="]')).pop();
+      var lastPage = 1;
+      if (lastPageLink) {
+        var m = lastPageLink.getAttribute('href').match(/epage=(\\d+)/);
+        if (m) lastPage = parseInt(m[1]);
+      }
+      if (lastPage <= 1) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'episodes', data: { info: info, items: allItems } }));
+        return;
+      }
+      var pages = [];
+      for (var p = 2; p <= lastPage; p++) pages.push(p);
+      var chain = Promise.resolve();
+      pages.forEach(function(p) {
+        chain = chain.then(function() {
+          return fetch('/novel/${novelId}?epage=' + p)
+            .then(function(r) { return r.text(); })
+            .then(function(html2) {
+              var doc2 = parser.parseFromString(html2, 'text/html');
+              allItems = allItems.concat(parseItems(doc2));
+            });
+        });
       });
-      window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'episodes', data: { info: info, items: items } }));
+      chain.then(function() {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'episodes', data: { info: info, items: allItems } }));
+      }).catch(function(e) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message }));
+      });
     })
     .catch(e => {
       window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message }));
