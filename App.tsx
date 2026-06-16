@@ -333,6 +333,8 @@ export default function App() {
   const [isOfflineMode, setIsOfflineMode] = useState(false)
   const [downloadOnlyEpisode, setDownloadOnlyEpisode] = useState<Episode | null>(null)
   const [batchProgress, setBatchProgress] = useState<{ done: number, total: number } | null>(null)
+  const downloadOnlyEpisodeRef = useRef<Episode | null>(null)
+  const downloadInProgressRef = useRef(false)
   const downloadQueueRef = useRef<Episode[]>([])
   const isBatchActiveRef = useRef(false)
   const batchDoneRef = useRef(0)
@@ -799,8 +801,11 @@ export default function App() {
         setStep('episodes')
       } else if (msg.type === 'reader') {
         readerUrlRef.current = ''
-        if (downloadOnlyEpisode) {
-          const ep = downloadOnlyEpisode
+        if (downloadOnlyEpisodeRef.current) {
+          if (!downloadInProgressRef.current) return
+          downloadInProgressRef.current = false
+          const ep = downloadOnlyEpisodeRef.current
+          downloadOnlyEpisodeRef.current = null
           setDownloadOnlyEpisode(null)
           const ok = !!(msg.text && msg.text !== '본문을 불러오지 못했습니다.' && selectedNovel)
           if (ok && selectedNovel) {
@@ -876,8 +881,11 @@ export default function App() {
         pendingFavoriteRef.current = null
         setIsMoreLoading(false)
         setHasMore(false)
-        if (downloadOnlyEpisode) {
-          const ep = downloadOnlyEpisode
+        if (downloadOnlyEpisodeRef.current) {
+          if (!downloadInProgressRef.current) return
+          downloadInProgressRef.current = false
+          const ep = downloadOnlyEpisodeRef.current
+          downloadOnlyEpisodeRef.current = null
           setDownloadOnlyEpisode(null)
           if (isBatchActiveRef.current) {
             batchDoneRef.current += 1
@@ -1074,6 +1082,8 @@ export default function App() {
       Alert.alert('오류', '이 화의 원본 링크 정보가 없어 새로 받을 수 없습니다.')
       return
     }
+    downloadOnlyEpisodeRef.current = episode
+    downloadInProgressRef.current = true
     setDownloadOnlyEpisode(episode)
     setReaderLoadFailed(false)
     appendEpisodeRef.current = null
@@ -1101,6 +1111,8 @@ export default function App() {
       finishBatchDownload()
       return
     }
+    downloadOnlyEpisodeRef.current = next
+    downloadInProgressRef.current = true
     setDownloadOnlyEpisode(next)
     setReaderLoadFailed(false)
     appendEpisodeRef.current = null
@@ -1128,6 +1140,8 @@ export default function App() {
     isBatchActiveRef.current = false
     downloadQueueRef.current = []
     readerUrlRef.current = ''
+    downloadOnlyEpisodeRef.current = null
+    downloadInProgressRef.current = false
     setDownloadOnlyEpisode(null)
     const done = batchDoneRef.current
     const total = batchTotalRef.current
@@ -1488,6 +1502,8 @@ export default function App() {
                 style={[styles.loadingBackBtn, isDarkMode && styles.btnDarkGrey]}
                 onPress={() => {
                   readerUrlRef.current = ''
+                  downloadOnlyEpisodeRef.current = null
+                  downloadInProgressRef.current = false
                   setDownloadOnlyEpisode(null)
                   setStep('episodes')
                 }}
