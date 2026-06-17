@@ -54,7 +54,7 @@ const FILTER_DATA = {
     { label: '빌런', value: '빌런' }, { label: '영지', value: '영지' }, { label: '던전', value: '던전' },
     { label: '좀비', value: '좀비' }, { label: '노예', value: '노예' }, { label: '상식개변', value: '상식개변' },
     { label: '유부녀', value: '유부녀' }, { label: '커뮤니티', value: '커뮤니티' }, { label: '마법', value: '마법' },
-    { label: '버튜버', value: '버튜버' }, { label: '이종족', value: '이종족' }, { label: '경영', value: '경영' }
+    { label: '버튜버', value: '버튜버' }, { label: '이종족', value: '이종족' }
   ]
 }
 
@@ -363,6 +363,8 @@ export default function App() {
   const [isOfflineMode, setIsOfflineMode] = useState(false)
   const [downloadOnlyEpisode, setDownloadOnlyEpisode] = useState<Episode | null>(null)
   const [batchProgress, setBatchProgress] = useState<{ done: number, total: number } | null>(null)
+  const [showCaptchaWebView, setShowCaptchaWebView] = useState(false)
+  const [captchaPendingEpisode, setCaptchaPendingEpisode] = useState<Episode | null>(null)
   const downloadOnlyEpisodeRef = useRef<Episode | null>(null)
   const downloadInProgressRef = useRef(false)
   const downloadQueueRef = useRef<Episode[]>([])
@@ -843,14 +845,25 @@ export default function App() {
           }
           if (isBatchActiveRef.current) {
             batchDoneRef.current += 1
-            if (!ok) batchFailedRef.current.push(ep)
-            setBatchProgress({ done: batchDoneRef.current, total: batchTotalRef.current })
-            setTimeout(() => processBatchQueue(), 350)
+            if (!ok) {
+              batchFailedRef.current.push(ep)
+              // 연속 실패 시 캡챠 가능성 — 웹뷰로 통과 유도
+              const url = ep.href.startsWith('http') ? ep.href : `${baseDomain}${ep.href}`
+              setCaptchaPendingEpisode(ep)
+              setShowCaptchaWebView(true)
+              setBatchProgress({ done: batchDoneRef.current, total: batchTotalRef.current })
+              // 배치는 유저가 캡챠 통과 후 재개
+            } else {
+              setBatchProgress({ done: batchDoneRef.current, total: batchTotalRef.current })
+              setTimeout(() => processBatchQueue(), 350)
+            }
           } else {
             if (ok) {
               Alert.alert('다운로드 완료', `${ep.num} ${ep.title}\n저장되었습니다.`)
             } else {
-              Alert.alert('다운로드 실패', `${ep.num} ${ep.title}\n본문을 불러오지 못했습니다. 다시 시도해주세요.`)
+              const url = ep.href.startsWith('http') ? ep.href : `${baseDomain}${ep.href}`
+              setCaptchaPendingEpisode(ep)
+              setShowCaptchaWebView(true)
             }
             setStep('episodes')
           }
@@ -921,9 +934,11 @@ export default function App() {
             batchDoneRef.current += 1
             batchFailedRef.current.push(ep)
             setBatchProgress({ done: batchDoneRef.current, total: batchTotalRef.current })
-            setTimeout(() => processBatchQueue(), 350)
+            setCaptchaPendingEpisode(ep)
+            setShowCaptchaWebView(true)
           } else {
-            Alert.alert('다운로드 실패', `${ep.num} ${ep.title}\n오류가 발생했습니다. 다시 시도해주세요.`)
+            setCaptchaPendingEpisode(ep)
+            setShowCaptchaWebView(true)
             setStep('episodes')
           }
         } else if (step === 'loading') setStep('list')
@@ -1328,6 +1343,66 @@ export default function App() {
         </SafeAreaView>
       </Modal>
 
+      <Modal visible={showCaptchaWebView} animationType="slide" presentationStyle="pageSheet">
+        <SafeAreaView style={[{ flex: 1 }, isDarkMode && { backgroundColor: '#121212' }]}>
+          <View style={[styles.webviewReaderHeader, isDarkMode && styles.webviewReaderHeaderDark]}>
+            <TouchableOpacity onPress={() => {
+              setShowCaptchaWebView(false)
+              setCaptchaPendingEpisode(null)
+              if (isBatchActiveRef.current) cancelBatchDownload()
+            }}>
+              <Text style={[styles.webviewReaderClose, isDarkMode && styles.textDark]}>✕ 취소</Text>
+            </TouchableOpacity>
+            <Text numberOfLines={1} style={[styles.webviewReaderTitle, isDarkMode && styles.textDark]}>
+              🛡 보안 확인 후 아래 버튼을 누르세요
+            </Text>
+            <TouchableOpacity
+              style={{ paddingHorizontal: 12, paddingVertical: 6, backgroundColor: '#007AFF', borderRadius: 14 }}
+              onPress={() => {
+                setShowCaptchaWebView(false)
+                if (captchaPendingEpisode) {
+                  if (isBatchActiveRef.current) {
+                    // 배치: 실패한 화를 큐 맨앞에 다시 넣고 재개
+                    downloadQueueRef.current.unshift(captchaPendingEpisode)
+                    batchFailedRef.current = batchFailedRef.current.filter(e => e.id !== captchaPendingEpisode.id)
+                    batchDoneRef.current = Math.max(0, batchDoneRef.current - 1)
+                    setCaptchaPendingEpisode(null)
+                    setTimeout(() => processBatchQueue(), 600)
+                  } else if (downloadOnlyEpisodeRef.current === null && !isBatchActiveRef.current && step === 'reader') {
+                    // 일반 열람 실패 → 리더로 재시도
+                    const ep = captchaPendingEpisode
+                    setCaptchaPendingEpisode(null)
+                    setTimeout(() => openReader(ep), 600)
+                  } else {
+                    // 단일 다운로드 실패 → 다운로드 재시도
+                    const ep = captchaPendingEpisode
+                    setCaptchaPendingEpisode(null)
+                    setTimeout(() => downloadEpisodeOnly(ep), 600)
+                  }
+                }
+              }}
+            >
+              <Text style={{ color: '#fff', fontWeight: 'bold', fontSize: 13 }}>통과 완료 →</Text>
+            </TouchableOpacity>
+          </View>
+          <WebView
+            source={{ uri: captchaPendingEpisode
+              ? (captchaPendingEpisode.href.startsWith('http') ? captchaPendingEpisode.href : `${baseDomain}${captchaPendingEpisode.href}`)
+              : baseDomain
+            }}
+            style={{ flex: 1 }}
+            javaScriptEnabled={true}
+            domStorageEnabled={true}
+            sharedCookiesEnabled={true}
+            thirdPartyCookiesEnabled={true}
+            cacheEnabled={true}
+            originWhitelist={['*']}
+            userAgent={webViewCustomUA}
+            setSupportMultipleWindows={false}
+          />
+        </SafeAreaView>
+      </Modal>
+
       <Animated.View
         style={[
           styles.authPanel,
@@ -1548,13 +1623,30 @@ export default function App() {
           <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode ? '#121212' : '#fff' }}>
             {readerLoadFailed ? (
               <View style={styles.center}>
-                <Text style={[{ fontSize: 15, marginBottom: 16 }, isDarkMode && styles.textDark]}>본문을 불러오지 못했습니다.</Text>
+                <Text style={[{ fontSize: 15, marginBottom: 6 }, isDarkMode && styles.textDark]}>본문을 불러오지 못했습니다.</Text>
+                <Text style={[{ fontSize: 12, color: '#999', marginBottom: 20, textAlign: 'center', paddingHorizontal: 32 }]}>
+                  보안 캡챠가 뜬 경우, 웹뷰에서 직접 통과한 뒤 다시 시도해주세요.
+                </Text>
                 <TouchableOpacity
-                  style={[styles.navButton, { marginBottom: 12 }]}
+                  style={[styles.navButton, { marginBottom: 10 }]}
                   onPress={() => goToEpisode(selectedEpisode)}
                 >
-                  <Text style={styles.navButtonText}>다시 시도</Text>
+                  <Text style={styles.navButtonText}>🔄 다시 시도</Text>
                 </TouchableOpacity>
+                {selectedEpisode && selectedEpisode.href ? (
+                  <TouchableOpacity
+                    style={[styles.navButton, { marginBottom: 10, backgroundColor: '#FF9500' }]}
+                    onPress={() => {
+                      const url = selectedEpisode.href.startsWith('http')
+                        ? selectedEpisode.href
+                        : `${baseDomain}${selectedEpisode.href}`
+                      setCaptchaPendingEpisode(selectedEpisode)
+                      setShowCaptchaWebView(true)
+                    }}
+                  >
+                    <Text style={styles.navButtonText}>🛡 캡챠 통과 후 재시도</Text>
+                  </TouchableOpacity>
+                ) : null}
                 <TouchableOpacity onPress={() => setStep('episodes')}>
                   <Text style={[{ fontSize: 14, color: '#007AFF' }]}>← 에피소드 목록으로</Text>
                 </TouchableOpacity>
