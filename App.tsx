@@ -2488,7 +2488,7 @@ const styles = StyleSheet.create({
   fontSizeBtn: { paddingHorizontal: 14, paddingVertical: 6, backgroundColor: '#f0f0f0', borderRadius: 6 },
   fontSizeBtnText: { fontSize: 13, fontWeight: 'bold', color: '#333' },
   fontSizeDisplay: { fontSize: 14, fontWeight: 'bold', minWidth: 20, textAlign: 'center', color: '#333' },
-  sortBarRow: { flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 6, gap: 8, backgroundColor: '#fff' },
+  sortBarRow: { flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 6, gap: 3, backgroundColor: '#fff' },
   sortBarRowDark: { backgroundColor: '#121212' },
   sortBtn: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 16, backgroundColor: '#f0f0f0' },
   sortBtnActive: { backgroundColor: '#007AFF' },
