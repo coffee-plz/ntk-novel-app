@@ -23,14 +23,14 @@ const FILTER_DATA = {
     { label: '로맨스', value: 'romance' }, { label: '라이트노벨', value: 'light_novel' }, { label: '기타 장르', value: 'etc' }
   ],
   platforms: [
-    { label: '사용자', value: 'user' }, { label: '노벨피아', value: 'novelpia' }, { label: '북토끼', value: 'booktoki' },
+    { label: '직접 업로드', value: 'user' }, { label: '노벨피아', value: 'novelpia' }, { label: '북토끼', value: 'booktoki' },
     { label: '카카오페이지', value: 'kakaopage' }, { label: '문피아', value: 'munpia' }, { label: '조아라', value: 'joara' },
-    { label: '시리즈', value: 'series' }, { label: '리디북스', value: 'ridi' }, { label: '기타 플랫폼', value: 'etc' }
+    { label: '네이버 시리즈', value: 'series' }, { label: '리디북스', value: 'ridi' }, { label: '기타 플랫폼', value: 'etc' }
   ],
   tags: [
     { label: '하렘', value: '하렘' }, { label: '현대판타지', value: '현대판타지' }, { label: 'TS', value: 'TS' },
-    { label: '집착', value: '집착' }, { label: '일상', value: '일상' }, { label: '먼치킨', value: '먼치킨' },
-    { label: '순애', value: '순애' }, { label: '아카데미', value: '아카데미' }, { label: '착각', value: '착각' },
+    { label: '집착', value: '집착' }, { label: '일상', value: '일상' }, { label: '순애', value: '순애' },
+    { label: '먼치킨', value: '먼치킨' }, { label: '아카데미', value: '아카데미' }, { label: '착각', value: '착각' },
     { label: '빙의', value: '빙의' }, { label: '중세', value: '중세' }, { label: '성장', value: '성장' },
     { label: '피폐', value: '피폐' }, { label: '전생', value: '전생' }, { label: '후회', value: '후회' },
     { label: '남성향', value: '남성향' }, { label: '조교', value: '조교' }, { label: '백합', value: '백합' },
@@ -54,7 +54,8 @@ const FILTER_DATA = {
     { label: '빌런', value: '빌런' }, { label: '영지', value: '영지' }, { label: '던전', value: '던전' },
     { label: '좀비', value: '좀비' }, { label: '노예', value: '노예' }, { label: '상식개변', value: '상식개변' },
     { label: '유부녀', value: '유부녀' }, { label: '커뮤니티', value: '커뮤니티' }, { label: '마법', value: '마법' },
-    { label: '버튜버', value: '버튜버' }, { label: '이종족', value: '이종족' }
+    { label: '버튜버', value: '버튜버' }, { label: '이종족', value: '이종족' }, { label: '귀환', value: '귀환' },
+    { label: '경영', value: '경영' }
   ]
 }
 
@@ -2123,8 +2124,11 @@ export default function App() {
             <View style={[styles.sortBarRow, isDarkMode && styles.sortBarRowDark]}>
               {[
                 { label: '최신순', value: '' },
-                { label: '조회순', value: 'views' },
+                { label: '신작순', value: 'fresh' },
                 { label: '북마크순', value: 'hot' },
+                { label: '조회순', value: 'views' },              
+                { label: '평점순', value: 'rating' },
+                { label: '화수순', value: 'episodes' }
               ].map(s => (
                 <TouchableOpacity
                   key={s.value}
