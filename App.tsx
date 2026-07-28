@@ -23,14 +23,14 @@ const FILTER_DATA = {
     { label: '로맨스', value: 'romance' }, { label: '라이트노벨', value: 'light_novel' }, { label: '기타 장르', value: 'etc' }
   ],
   platforms: [
-    { label: '직접 업로드', value: 'user' }, { label: '노벨피아', value: 'novelpia' }, { label: '북토끼', value: 'booktoki' },
+    { label: '사용자', value: 'user' }, { label: '노벨피아', value: 'novelpia' }, { label: '북토끼', value: 'booktoki' },
     { label: '카카오페이지', value: 'kakaopage' }, { label: '문피아', value: 'munpia' }, { label: '조아라', value: 'joara' },
-    { label: '네이버 시리즈', value: 'series' }, { label: '리디북스', value: 'ridi' }, { label: '기타 플랫폼', value: 'etc' }
+    { label: '시리즈', value: 'series' }, { label: '리디북스', value: 'ridi' }, { label: '기타 플랫폼', value: 'etc' }
   ],
   tags: [
     { label: '하렘', value: '하렘' }, { label: '현대판타지', value: '현대판타지' }, { label: 'TS', value: 'TS' },
-    { label: '집착', value: '집착' }, { label: '일상', value: '일상' }, { label: '순애', value: '순애' },
-    { label: '먼치킨', value: '먼치킨' }, { label: '아카데미', value: '아카데미' }, { label: '착각', value: '착각' },
+    { label: '집착', value: '집착' }, { label: '일상', value: '일상' }, { label: '먼치킨', value: '먼치킨' },
+    { label: '순애', value: '순애' }, { label: '아카데미', value: '아카데미' }, { label: '착각', value: '착각' },
     { label: '빙의', value: '빙의' }, { label: '중세', value: '중세' }, { label: '성장', value: '성장' },
     { label: '피폐', value: '피폐' }, { label: '전생', value: '전생' }, { label: '후회', value: '후회' },
     { label: '남성향', value: '남성향' }, { label: '조교', value: '조교' }, { label: '백합', value: '백합' },
@@ -54,8 +54,7 @@ const FILTER_DATA = {
     { label: '빌런', value: '빌런' }, { label: '영지', value: '영지' }, { label: '던전', value: '던전' },
     { label: '좀비', value: '좀비' }, { label: '노예', value: '노예' }, { label: '상식개변', value: '상식개변' },
     { label: '유부녀', value: '유부녀' }, { label: '커뮤니티', value: '커뮤니티' }, { label: '마법', value: '마법' },
-    { label: '버튜버', value: '버튜버' }, { label: '이종족', value: '이종족' }, { label: '귀환', value: '귀환' },
-    { label: '경영', value: '경영' }
+    { label: '버튜버', value: '버튜버' }, { label: '이종족', value: '이종족' }
   ]
 }
 
@@ -195,30 +194,26 @@ const makeFetchNovelsJS = (
 }
 
 const makeFetchEpisodesJS = (novelId: string) => `(function() {
-  function parseItems(doc) {
-    return Array.from(doc.querySelectorAll('ul.novel-eps li[data-ep]')).map(li => {
-      var a = li.querySelector('a');
-      var badge = li.querySelector('[class*="paid-badge--"]');
-      var paidType = '';
-      if (badge) {
-        var cn = badge.getAttribute('class') || '';
-        if (cn.indexOf('paid-badge--free') !== -1) paidType = 'free';
-        else if (cn.indexOf('paid-badge--partial') !== -1) paidType = 'partial';
-        else if (cn.indexOf('paid-badge--paid') !== -1) paidType = 'paid';
-      }
-      var metaSpans = Array.from(li.querySelectorAll('.nv-meta span'));
-      var platform = metaSpans.length > 0 ? metaSpans[0].innerText.trim() : '';
-      return {
-        id: li.getAttribute('data-ep'),
-        href: a ? a.getAttribute('href') : '',
-        num: li.querySelector('.ne-num')?.innerText.trim() || '',
-        title: li.querySelector('.ne-title')?.innerText.trim() || '',
-        date: li.querySelector('.ne-date')?.innerText.trim() || '',
-        paid: paidType,
-        platform: platform
-      };
-    });
+  function parseItem(li) {
+    var epNum = li.getAttribute('data-ep') || '';
+    var epId = li.getAttribute('data-episode-id') || '';
+    var a = li.querySelector('a.novel-ep-link');
+    var href = a ? a.getAttribute('href') : ('/novel/${novelId}/' + epId);
+    var gate = a ? a.getAttribute('data-novel-episode-gate') : null;
+    var costEl = li.querySelector('.ne-unlock-num');
+    var cost = costEl ? (parseInt(costEl.innerText, 10) || 0) : 0;
+    var paidType = !gate ? 'free' : (cost > 0 ? 'paid' : 'partial');
+    return {
+      id: epId,
+      href: href,
+      num: epNum,
+      title: li.querySelector('.ne-title')?.innerText.trim() || '',
+      date: li.querySelector('.ne-date')?.innerText.trim() || '',
+      paid: paidType,
+      platform: ''
+    };
   }
+
   fetch('/novel/${novelId}')
     .then(r => r.text())
     .then(html => {
@@ -229,35 +224,56 @@ const makeFetchEpisodesJS = (novelId: string) => `(function() {
         thumbnail: doc.querySelector('.nd-summary img, .hero-v2-cover img')?.src || '',
         tags: Array.from(doc.querySelectorAll('.hero-v2-tag')).map(a => a.innerText.trim()).join(' ')
       };
-      var allItems = parseItems(doc);
-      var lastPageLink = Array.from(doc.querySelectorAll('a[href*="epage="]')).pop();
-      var lastPage = 1;
-      if (lastPageLink) {
-        var m = lastPageLink.getAttribute('href').match(/epage=(\\d+)/);
-        if (m) lastPage = parseInt(m[1]);
-      }
-      if (lastPage <= 1) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'episodes', data: { info: info, items: allItems } }));
-        return;
-      }
-      var pages = [];
-      for (var p = 2; p <= lastPage; p++) pages.push(p);
-      var chain = Promise.resolve();
-      pages.forEach(function(p) {
-        chain = chain.then(function() {
-          return fetch('/novel/${novelId}?epage=' + p)
-            .then(function(r) { return r.text(); })
-            .then(function(html2) {
-              var doc2 = parser.parseFromString(html2, 'text/html');
-              allItems = allItems.concat(parseItems(doc2));
-            });
-        });
+      var items = Array.from(doc.querySelectorAll('ul.novel-eps li.novel-ep-row[data-episode-id]')).map(parseItem);
+
+      var hasOlder = Array.from(doc.querySelectorAll('button')).some(function(b) {
+        return (b.innerText || '').indexOf('이전 회차') !== -1;
       });
-      chain.then(function() {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'episodes', data: { info: info, items: allItems } }));
-      }).catch(function(e) {
-        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message }));
+
+      var cursor = null;
+      if (items.length > 0) {
+        var last = items[items.length - 1];
+        cursor = last.num + ':' + last.id;
+      }
+
+      window.ReactNativeWebView.postMessage(JSON.stringify({
+        type: 'episodes',
+        data: { info: info, items: items, hasOlder: hasOlder, cursor: cursor }
+      }));
+    })
+    .catch(e => {
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message }));
+    });
+})(); true;`
+
+const makeFetchOlderEpisodesJS = (novelId: string, cursor: string) => `(function() {
+  fetch('/api/novel/${novelId}/episodes/window?direction=older&cursor=' + encodeURIComponent('${cursor}'), {
+    headers: { 'Accept': 'application/json' }
+  })
+    .then(r => r.json())
+    .then(json => {
+      var items = (json.items || []).map(function(it) {
+        var paidType = (!it.gateMode || it.gateMode === 'none')
+          ? 'free'
+          : ((it.cost || 0) > 0 ? 'paid' : 'partial');
+        return {
+          id: String(it.id),
+          href: '/novel/${novelId}/' + it.id,
+          num: String(it.number),
+          title: it.title || it.episodeLabel || '',
+          date: it.publishedAtLabel || '',
+          paid: paidType,
+          platform: ''
+        };
       });
+      window.ReactNativeWebView.postMessage(JSON.stringify({
+        type: 'episodesOlder',
+        data: {
+          items: items,
+          hasOlder: !!json.hasOlder,
+          cursor: json.olderCursor || null
+        }
+      }));
     })
     .catch(e => {
       window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message }));
@@ -325,6 +341,9 @@ export default function App() {
   const [isMoreLoading, setIsMoreLoading] = useState(false)
   const [selectedNovel, setSelectedNovel] = useState<Novel | null>(null)
   const [episodes, setEpisodes] = useState<Episode[]>([])
+  const [episodesCursor, setEpisodesCursor] = useState<string | null>(null)
+  const [hasOlderEpisodes, setHasOlderEpisodes] = useState(false)
+  const [isLoadingOlderEpisodes, setIsLoadingOlderEpisodes] = useState(false)
   const [novelDetail, setNovelDetail] = useState<NovelDetail | null>(null)
   const [selectedEpisode, setSelectedEpisode] = useState<Episode | null>(null)
   const [readerText, setReaderText] = useState('')
@@ -831,7 +850,18 @@ export default function App() {
       } else if (msg.type === 'episodes') {
         setEpisodes(msg.data.items)
         setNovelDetail(msg.data.info)
+        setHasOlderEpisodes(!!msg.data.hasOlder)
+        setEpisodesCursor(msg.data.cursor || null)
         setStep('episodes')
+      } else if (msg.type === 'episodesOlder') {
+        setEpisodes(prev => {
+          const existingIds = new Set(prev.map(e => e.id))
+          const newOnes = (msg.data.items || []).filter((e: Episode) => !existingIds.has(e.id))
+          return [...prev, ...newOnes]
+        })
+        setHasOlderEpisodes(!!msg.data.hasOlder)
+        setEpisodesCursor(msg.data.cursor || null)
+        setIsLoadingOlderEpisodes(false)
       } else if (msg.type === 'reader') {
         readerUrlRef.current = ''
         if (downloadOnlyEpisodeRef.current) {
@@ -1020,9 +1050,18 @@ export default function App() {
     setStep('loading')
     setNovelDetail(null)
     setIsOfflineMode(false)
+    setEpisodesCursor(null)
+    setHasOlderEpisodes(false)
+    setIsLoadingOlderEpisodes(false)
     setTimeout(() => {
       webviewRef.current?.injectJavaScript(makeFetchEpisodesJS(novel.id))
     }, 100)
+  }
+
+  const loadOlderEpisodes = () => {
+    if (!selectedNovel || !episodesCursor || !hasOlderEpisodes || isLoadingOlderEpisodes || isOfflineMode) return
+    setIsLoadingOlderEpisodes(true)
+    webviewRef.current?.injectJavaScript(makeFetchOlderEpisodesJS(selectedNovel.id, episodesCursor))
   }
 
   const viewDownloadedEpisodes = (novel: Novel) => {
@@ -1045,6 +1084,9 @@ export default function App() {
     setEpisodes(eps)
     setNovelDetail(null)
     setIsOfflineMode(true)
+    setEpisodesCursor(null)
+    setHasOlderEpisodes(false)
+    setIsLoadingOlderEpisodes(false)
     setStep('episodes')
   }
 
@@ -2042,6 +2084,19 @@ export default function App() {
                   </TouchableOpacity>
                 )
               })}
+              {!isOfflineMode && hasOlderEpisodes && (
+                <TouchableOpacity
+                  style={[styles.actionButton, { margin: 16 }, isDarkMode && styles.btnDarkGrey]}
+                  disabled={isLoadingOlderEpisodes}
+                  onPress={loadOlderEpisodes}
+                >
+                  {isLoadingOlderEpisodes ? (
+                    <ActivityIndicator size="small" color="#007AFF" />
+                  ) : (
+                    <Text style={[styles.actionButtonText, isDarkMode && styles.textDark]}>이전 회차 더 보기</Text>
+                  )}
+                </TouchableOpacity>
+              )}
             </ScrollView>
           </View>
         )}
@@ -2124,11 +2179,8 @@ export default function App() {
             <View style={[styles.sortBarRow, isDarkMode && styles.sortBarRowDark]}>
               {[
                 { label: '최신순', value: '' },
-                { label: '신작순', value: 'fresh' },
+                { label: '조회순', value: 'views' },
                 { label: '북마크순', value: 'hot' },
-                { label: '조회순', value: 'views' },              
-                { label: '평점순', value: 'rating' },
-                { label: '화수순', value: 'episodes' }
               ].map(s => (
                 <TouchableOpacity
                   key={s.value}
@@ -2488,7 +2540,7 @@ const styles = StyleSheet.create({
   fontSizeBtn: { paddingHorizontal: 14, paddingVertical: 6, backgroundColor: '#f0f0f0', borderRadius: 6 },
   fontSizeBtnText: { fontSize: 13, fontWeight: 'bold', color: '#333' },
   fontSizeDisplay: { fontSize: 14, fontWeight: 'bold', minWidth: 20, textAlign: 'center', color: '#333' },
-  sortBarRow: { flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 6, gap: 3, backgroundColor: '#fff' },
+  sortBarRow: { flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 6, gap: 8, backgroundColor: '#fff' },
   sortBarRowDark: { backgroundColor: '#121212' },
   sortBtn: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 16, backgroundColor: '#f0f0f0' },
   sortBtnActive: { backgroundColor: '#007AFF' },
