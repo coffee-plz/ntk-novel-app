@@ -392,6 +392,11 @@ export default function App() {
   const batchDoneRef = useRef(0)
   const batchTotalRef = useRef(0)
   const batchFailedRef = useRef<Episode[]>([])
+  const fullLoadModeRef = useRef<'download' | 'auto' | null>(null)
+  const [isPreparingFullDownload, setIsPreparingFullDownload] = useState(false)
+  const [prepareFullDownloadCount, setPrepareFullDownloadCount] = useState(0)
+  const [isAutoLoadingAllEpisodes, setIsAutoLoadingAllEpisodes] = useState(false)
+  const AUTO_LOAD_ALL_THRESHOLD = 500
   
   const authPanelAnim = useRef(new Animated.Value(height)).current
   const [webViewCustomUA] = useState(
@@ -853,6 +858,13 @@ export default function App() {
         setHasOlderEpisodes(!!msg.data.hasOlder)
         setEpisodesCursor(msg.data.cursor || null)
         setStep('episodes')
+
+        const totalCount = selectedNovel?.episodeCount || 0
+        if (msg.data.hasOlder && msg.data.cursor && selectedNovel && totalCount > 0 && totalCount <= AUTO_LOAD_ALL_THRESHOLD) {
+          fullLoadModeRef.current = 'auto'
+          setIsAutoLoadingAllEpisodes(true)
+          webviewRef.current?.injectJavaScript(makeFetchOlderEpisodesJS(selectedNovel.id, msg.data.cursor))
+        }
       } else if (msg.type === 'episodesOlder') {
         setEpisodes(prev => {
           const existingIds = new Set(prev.map(e => e.id))
@@ -861,7 +873,23 @@ export default function App() {
         })
         setHasOlderEpisodes(!!msg.data.hasOlder)
         setEpisodesCursor(msg.data.cursor || null)
-        setIsLoadingOlderEpisodes(false)
+
+        const mode = fullLoadModeRef.current
+        if (mode) {
+          if (mode === 'download') setPrepareFullDownloadCount(prev => prev + (msg.data.items || []).length)
+          if (msg.data.hasOlder && msg.data.cursor && selectedNovel) {
+            webviewRef.current?.injectJavaScript(makeFetchOlderEpisodesJS(selectedNovel.id, msg.data.cursor))
+          } else {
+            fullLoadModeRef.current = null
+            setIsAutoLoadingAllEpisodes(false)
+            if (mode === 'download') {
+              setIsPreparingFullDownload(false)
+              setTimeout(() => runBatchDownloadConfirm(), 60)
+            }
+          }
+        } else {
+          setIsLoadingOlderEpisodes(false)
+        }
       } else if (msg.type === 'reader') {
         readerUrlRef.current = ''
         if (downloadOnlyEpisodeRef.current) {
@@ -973,6 +1001,16 @@ export default function App() {
             setStep('episodes')
           }
         } else if (step === 'loading') setStep('list')
+
+        if (fullLoadModeRef.current) {
+          const failedMode = fullLoadModeRef.current
+          fullLoadModeRef.current = null
+          setIsAutoLoadingAllEpisodes(false)
+          if (failedMode === 'download') {
+            setIsPreparingFullDownload(false)
+            Alert.alert('알림', '전체 회차 목록을 불러오는 중 오류가 발생했습니다. 다시 시도해주세요.')
+          }
+        }
       }
     } catch (e) { console.log('파싱 에러', e) }
   }
@@ -1053,13 +1091,17 @@ export default function App() {
     setEpisodesCursor(null)
     setHasOlderEpisodes(false)
     setIsLoadingOlderEpisodes(false)
+    fullLoadModeRef.current = null
+    setIsPreparingFullDownload(false)
+    setIsAutoLoadingAllEpisodes(false)
+    setPrepareFullDownloadCount(0)
     setTimeout(() => {
       webviewRef.current?.injectJavaScript(makeFetchEpisodesJS(novel.id))
     }, 100)
   }
 
   const loadOlderEpisodes = () => {
-    if (!selectedNovel || !episodesCursor || !hasOlderEpisodes || isLoadingOlderEpisodes || isOfflineMode) return
+    if (!selectedNovel || !episodesCursor || !hasOlderEpisodes || isLoadingOlderEpisodes || isOfflineMode || fullLoadModeRef.current) return
     setIsLoadingOlderEpisodes(true)
     webviewRef.current?.injectJavaScript(makeFetchOlderEpisodesJS(selectedNovel.id, episodesCursor))
   }
@@ -1087,6 +1129,10 @@ export default function App() {
     setEpisodesCursor(null)
     setHasOlderEpisodes(false)
     setIsLoadingOlderEpisodes(false)
+    fullLoadModeRef.current = null
+    setIsPreparingFullDownload(false)
+    setIsAutoLoadingAllEpisodes(false)
+    setPrepareFullDownloadCount(0)
     setStep('episodes')
   }
 
@@ -1253,7 +1299,7 @@ export default function App() {
     processBatchQueue()
   }
 
-  const confirmBatchDownload = () => {
+  const runBatchDownloadConfirm = () => {
     if (!selectedNovel || episodes.length === 0) {
       Alert.alert('알림', '에피소드 목록이 없습니다.')
       return
@@ -1277,6 +1323,38 @@ export default function App() {
       `총 ${downloadable.length}화 중 ${notDownloaded.length}화가 아직 저장되지 않았습니다.\n화 수가 많으면 시간이 오래 걸릴 수 있습니다.`,
       buttons
     )
+  }
+
+  const cancelPrepareFullDownload = () => {
+    fullLoadModeRef.current = null
+    setIsPreparingFullDownload(false)
+    setIsAutoLoadingAllEpisodes(false)
+  }
+
+  const confirmBatchDownload = () => {
+    if (!selectedNovel) {
+      Alert.alert('알림', '에피소드 목록이 없습니다.')
+      return
+    }
+    if (hasOlderEpisodes && !isOfflineMode) {
+      if (!episodesCursor) {
+        Alert.alert('알림', '이전 회차 정보를 확인할 수 없습니다. 잠시 후 다시 시도해주세요.')
+        return
+      }
+      // 이미 자동으로 전체를 불러오는 중이면 그대로 진행 상황만 보여주고,
+      // 완료되면 다운로드 확인창은 사용자가 다시 눌러야 함
+      if (fullLoadModeRef.current === 'auto') {
+        fullLoadModeRef.current = 'download'
+        setIsPreparingFullDownload(true)
+        return
+      }
+      fullLoadModeRef.current = 'download'
+      setPrepareFullDownloadCount(episodes.length)
+      setIsPreparingFullDownload(true)
+      webviewRef.current?.injectJavaScript(makeFetchOlderEpisodesJS(selectedNovel.id, episodesCursor))
+      return
+    }
+    runBatchDownloadConfirm()
   }
 
   const handleScrollEvent = (event: any) => {
@@ -1867,6 +1945,23 @@ export default function App() {
 
         {step === 'episodes' && selectedNovel && (
           <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode ? '#121212' : '#fff' }}>
+            {isPreparingFullDownload && (
+              <View style={[styles.center, { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 30, backgroundColor: isDarkMode ? 'rgba(18,18,18,0.92)' : 'rgba(255,255,255,0.92)' }]}>
+                <ActivityIndicator size="large" color="#007AFF" />
+                <Text style={[{ marginTop: 12, fontSize: 14, fontWeight: '600' }, isDarkMode && styles.textDark]}>
+                  전체 회차 목록을 불러오는 중...
+                </Text>
+                <Text style={[{ marginTop: 4, fontSize: 13, color: '#007AFF' }]}>
+                  현재 {prepareFullDownloadCount}화 확인됨
+                </Text>
+                <TouchableOpacity
+                  style={[styles.loadingBackBtn, isDarkMode && styles.btnDarkGrey]}
+                  onPress={cancelPrepareFullDownload}
+                >
+                  <Text style={[styles.loadingBackBtnText, isDarkMode && styles.textDark]}>■ 중단</Text>
+                </TouchableOpacity>
+              </View>
+            )}
             <View style={[
               styles.modalHeader, 
               isDarkMode && styles.modalHeaderDark, 
@@ -2084,7 +2179,13 @@ export default function App() {
                   </TouchableOpacity>
                 )
               })}
-              {!isOfflineMode && hasOlderEpisodes && (
+              {!isOfflineMode && isAutoLoadingAllEpisodes && !isPreparingFullDownload && (
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 20 }}>
+                  <ActivityIndicator size="small" color="#007AFF" />
+                  <Text style={[{ fontSize: 12, color: '#999' }]}>나머지 회차 자동으로 불러오는 중... ({episodes.length}화)</Text>
+                </View>
+              )}
+              {!isOfflineMode && hasOlderEpisodes && !isAutoLoadingAllEpisodes && !isPreparingFullDownload && (
                 <TouchableOpacity
                   style={[styles.actionButton, { margin: 16 }, isDarkMode && styles.btnDarkGrey]}
                   disabled={isLoadingOlderEpisodes}
@@ -2176,11 +2277,19 @@ export default function App() {
           )}
 
           {novelStatus !== 'favorites' && novelStatus !== 'history' && novelStatus !== 'downloads' && (
-            <View style={[styles.sortBarRow, isDarkMode && styles.sortBarRowDark]}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={[styles.sortBarRow, isDarkMode && styles.sortBarRowDark]}
+              contentContainerStyle={{ gap: 8, alignItems: 'center' }}
+            >
               {[
                 { label: '최신순', value: '' },
+                { label: '신작', value: 'fresh' },
                 { label: '조회순', value: 'views' },
                 { label: '북마크순', value: 'hot' },
+                { label: '평점순', value: 'rating' },
+                { label: '화수순', value: 'episodes' },
               ].map(s => (
                 <TouchableOpacity
                   key={s.value}
@@ -2192,7 +2301,7 @@ export default function App() {
                   </Text>
                 </TouchableOpacity>
               ))}
-            </View>
+            </ScrollView>
           )}
 
           {novelStatus !== 'downloads' && (
