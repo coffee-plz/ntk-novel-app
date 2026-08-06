@@ -315,6 +315,26 @@ const makeFetchNovelInfoJS = (novelId: string) => `(function() {
     });
 })(); true;`
 
+// Android/iOS 네이티브 Text 뷰는 아주 긴 문자열(수천~수만 줄) 하나를 통째로 렌더링하면
+// 텍스처/레이아웃 한계로 인해 아예 그려지지 않는(빈 화면) 문제가 있다.
+// 문단 단위로 잘라 여러 개의 <Text> 노드로 나눠 렌더링하면 이 문제를 피할 수 있다.
+const MAX_TEXT_CHUNK_LEN = 3000
+const splitTextForRender = (text: string): string[] => {
+  if (!text) return []
+  const paragraphs = text.split(/\n{2,}/)
+  const chunks: string[] = []
+  paragraphs.forEach(p => {
+    if (p.length <= MAX_TEXT_CHUNK_LEN) {
+      chunks.push(p)
+    } else {
+      for (let i = 0; i < p.length; i += MAX_TEXT_CHUNK_LEN) {
+        chunks.push(p.slice(i, i + MAX_TEXT_CHUNK_LEN))
+      }
+    }
+  })
+  return chunks
+}
+
 export default function App() {
   const webviewRef = useRef<WebView>(null)
   const readerWebviewRef = useRef<WebView>(null)
@@ -1787,9 +1807,15 @@ export default function App() {
               onLayout={(e) => setScrollViewHeight(e.nativeEvent.layout.height)}
             >
               <TouchableOpacity activeOpacity={1} onPress={() => setShowReaderUI(!showReaderUI)}>
-                <Text style={[styles.readerText, isDarkMode && styles.readerTextDark, { fontSize: readerFontSize, lineHeight: readerFontSize * 1.65 }]}>
-                  {readerText}
-                </Text>
+                {splitTextForRender(readerText).map((chunk, idx) => (
+                  <Text
+                    key={`main_chunk_${idx}`}
+                    style={[styles.readerText, isDarkMode && styles.readerTextDark, { fontSize: readerFontSize, lineHeight: readerFontSize * 1.65 }]}
+                  >
+                    {chunk}
+                    {'\n\n'}
+                  </Text>
+                ))}
                 {readerChapters.map((chapter, index) => (
                   <View key={`chapter_${chapter.episode.id}_${index}`}>
                     <View style={[styles.chapterDivider, isDarkMode && styles.chapterDividerDark]}>
@@ -1799,9 +1825,15 @@ export default function App() {
                       </Text>
                       <View style={styles.chapterDividerLine} />
                     </View>
-                    <Text style={[styles.readerText, isDarkMode && styles.readerTextDark, { fontSize: readerFontSize, lineHeight: readerFontSize * 1.65 }]}>
-                      {chapter.text}
-                    </Text>
+                    {splitTextForRender(chapter.text).map((chunk, idx) => (
+                      <Text
+                        key={`chapter_${chapter.episode.id}_${index}_chunk_${idx}`}
+                        style={[styles.readerText, isDarkMode && styles.readerTextDark, { fontSize: readerFontSize, lineHeight: readerFontSize * 1.65 }]}
+                      >
+                        {chunk}
+                        {'\n\n'}
+                      </Text>
+                    ))}
                   </View>
                 ))}
               </TouchableOpacity>
