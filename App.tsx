@@ -315,6 +315,100 @@ const makeFetchNovelInfoJS = (novelId: string) => `(function() {
     });
 })(); true;`
 
+const makeFetchAuthorSearchJS = (author: string, page: number) => {
+  const exactUrl = `/search?q=${encodeURIComponent(author)}&kind=novel&field=author&match=exact&page=${page}`
+  const fallbackUrl = `/search?q=${encodeURIComponent(author)}&kind=novel&page=${page}`
+  const authorLiteral = JSON.stringify(author)
+  return `(function() {
+    var parser = new DOMParser();
+    function parseList(doc, exactFlag) {
+      return Array.from(doc.querySelectorAll('a.card[href^="/novel/"]')).map(function(a) {
+        var href = a.getAttribute('href') || '';
+        var id = href.replace('/novel/', '').split('/')[0].split('?')[0];
+        var thumb = a.querySelector('.thumb');
+        var isDone = false;
+        if (thumb) {
+          var badges = Array.from(thumb.querySelectorAll('.badge'));
+          isDone = badges.some(function(b) { return (b.textContent || '').indexOf('완결') !== -1; });
+        }
+        var badgeEl = a.querySelector('[class*="paid-badge--"]');
+        var paidType = '';
+        if (badgeEl) {
+          var cn = badgeEl.getAttribute('class') || '';
+          if (cn.indexOf('paid-badge--free') !== -1) paidType = 'free';
+          else if (cn.indexOf('paid-badge--partial') !== -1) paidType = 'partial';
+          else if (cn.indexOf('paid-badge--paid') !== -1) paidType = 'paid';
+        }
+        var img = a.querySelector('img.search-thumb-img, img');
+        var subject = (a.querySelector('.info .subject')?.textContent || img?.getAttribute('alt') || '').trim();
+        var genre = (a.querySelector('.info .genre')?.textContent || '').trim();
+        var epText = (a.querySelector('.info .ep')?.textContent || '').trim();
+        var epCount = parseInt((epText || '').replace(/[^0-9]/g, '')) || 0;
+        return {
+          id: id,
+          title: subject,
+          author: exactFlag ? ${authorLiteral} : '',
+          status: isDone ? 'completed' : '',
+          episodeCount: epCount,
+          genre: genre,
+          thumbnailUrl: img ? (img.getAttribute('src') || '') : '',
+          platform: '',
+          paid: paidType
+        };
+      }).filter(function(n) { return n.id && n.title; });
+    }
+    function sendResult(items, exact) {
+      window.ReactNativeWebView.postMessage(JSON.stringify({
+        type: 'novels',
+        data: { novels: items, total: items.length },
+        page: ${page},
+        status: 'author-search',
+        exact: exact,
+        hasMore: items.length >= 20
+      }));
+    }
+    fetch('${exactUrl}', { headers: { 'Accept': 'text/html' } })
+      .then(r => r.text())
+      .then(function(html) {
+        var doc = parser.parseFromString(html, 'text/html');
+        var items = parseList(doc, true);
+        if (items.length > 0) { sendResult(items, true); return; }
+        return fetch('${fallbackUrl}', { headers: { 'Accept': 'text/html' } })
+          .then(function(r2) { return r2.text(); })
+          .then(function(html2) {
+            var doc2 = parser.parseFromString(html2, 'text/html');
+            var items2 = parseList(doc2, false);
+            if (items2.length > 0) { sendResult(items2, false); return; }
+            var raw = html2 || html || '';
+            var bodyIdx = raw.indexOf('<body');
+            var body = bodyIdx >= 0 ? raw.slice(bodyIdx) : raw;
+            var markers = ['a class="card', 'href="/novel/', 'card-grid', 'search-results-grid'];
+            var foundMarker = null;
+            var markerIdx = -1;
+            for (var mi = 0; mi < markers.length; mi++) {
+              var idx = body.indexOf(markers[mi]);
+              if (idx >= 0) { foundMarker = markers[mi]; markerIdx = idx; break; }
+            }
+            var snippet;
+            if (markerIdx >= 0) {
+              var s = Math.max(0, markerIdx - 800);
+              snippet = body.slice(s, s + 4000);
+            } else {
+              snippet = body.slice(0, 4000);
+            }
+            window.ReactNativeWebView.postMessage(JSON.stringify({
+              type: 'debug',
+              html: '[author-search]\\nexactUrl=${exactUrl}\\nfallbackUrl=${fallbackUrl}\\nrawLength=' + raw.length + ' bodyLength=' + body.length + ' foundMarker=' + foundMarker + '\\n\\n--- body snippet ---\\n' + snippet
+            }));
+            sendResult([], false);
+          });
+      })
+      .catch(function(e) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message }));
+      });
+  })(); true;`
+}
+
 // Android/iOS 네이티브 Text 뷰는 아주 긴 문자열(수천~수만 줄) 하나를 통째로 렌더링하면
 // 텍스처/레이아웃 한계로 인해 아예 그려지지 않는(빈 화면) 문제가 있다.
 // 문단 단위로 잘라 여러 개의 <Text> 노드로 나눠 렌더링하면 이 문제를 피할 수 있다.
@@ -353,6 +447,9 @@ export default function App() {
   const [filterModalTab, setFilterModalTab] = useState<'genres' | 'platforms' | 'tags'>('genres')
   const [searchQuery, setSearchQuery] = useState('')
   const [appliedSearchQuery, setAppliedSearchQuery] = useState('')
+  const [isAuthorSearchMode, setIsAuthorSearchMode] = useState(false)
+  const [authorSearchName, setAuthorSearchName] = useState('')
+  const [authorSearchExact, setAuthorSearchExact] = useState(true)
   const [showGenreModal, setShowGenreModal] = useState(false)
   const [showSettingsModal, setShowSettingsModal] = useState(false)
   const [isDarkMode, setIsDarkMode] = useState(false)
@@ -440,6 +537,14 @@ export default function App() {
   }, [step])
 
   const handleRefresh = () => {
+    if (isAuthorSearchMode) {
+      setIsRefreshing(true)
+      setNovels([])
+      setPage(1)
+      setHasMore(true)
+      webviewRef.current?.injectJavaScript(makeFetchAuthorSearchJS(authorSearchName, 1))
+      return
+    }
     if (novelStatus === 'favorites' || novelStatus === 'history' || novelStatus === 'downloads') {
       if (novelStatus === 'favorites') refreshUnreadCounts()
       setIsRefreshing(false)
@@ -557,11 +662,38 @@ export default function App() {
     setPage(1)
     setHasMore(true)
     setStep('loading')
+    savedScrollOffset.current = 0
+    listScrollRef.current?.scrollToOffset({ offset: 0, animated: false })
     webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, status, gStates, pStates, tStates, search, sort))
   }
 
+  const searchByAuthor = (author: string) => {
+    if (!author) return
+    setIsAuthorSearchMode(true)
+    setAuthorSearchName(author)
+    setAuthorSearchExact(true)
+    setNovels([])
+    setPage(1)
+    setHasMore(true)
+    setStep('loading')
+    savedScrollOffset.current = 0
+    listScrollRef.current?.scrollToOffset({ offset: 0, animated: false })
+    webviewRef.current?.injectJavaScript(makeFetchAuthorSearchJS(author, 1))
+  }
+
+  const exitAuthorSearch = () => {
+    setIsAuthorSearchMode(false)
+    setAuthorSearchName('')
+    reloadNovels(novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery, novelSort)
+  }
+
   const switchStatus = (status: string) => {
-    if (status === novelStatus) return
+    const wasAuthorSearch = isAuthorSearchMode
+    if (wasAuthorSearch) {
+      setIsAuthorSearchMode(false)
+      setAuthorSearchName('')
+    }
+    if (status === novelStatus && !wasAuthorSearch) return
     setNovelStatus(status)
     if (status === 'favorites' || status === 'history' || status === 'downloads') {
       setStep('list')
@@ -869,6 +1001,9 @@ export default function App() {
         if (msg.page === 1) setNovels(newNovels)
         else setNovels(prev => [...prev, ...newNovels])
         
+        if (msg.status === 'author-search' && typeof msg.exact === 'boolean') {
+          setAuthorSearchExact(msg.exact)
+        }
         setPage(msg.page)
         setIsMoreLoading(false)
         setStep('list')
@@ -1097,6 +1232,12 @@ export default function App() {
   }
 
   const loadMoreNovels = () => {
+    if (isAuthorSearchMode) {
+      if (isMoreLoading || !hasMore || step !== 'list') return
+      setIsMoreLoading(true)
+      webviewRef.current?.injectJavaScript(makeFetchAuthorSearchJS(authorSearchName, page + 1))
+      return
+    }
     if (novelStatus === 'favorites' || novelStatus === 'history' || novelStatus === 'downloads' || isMoreLoading || !hasMore || step !== 'list') return
     setIsMoreLoading(true)
     webviewRef.current?.injectJavaScript(makeFetchNovelsJS(page + 1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery, novelSort))
@@ -1410,7 +1551,9 @@ export default function App() {
   const activeTagCount = Object.values(tagStates).filter(s => s !== 'none').length
   const totalActiveFilterCount = activeGenreCount + activePlatformCount + activeTagCount
   
-  const displayNovels = novelStatus === 'favorites'
+  const displayNovels = isAuthorSearchMode
+    ? novels
+    : novelStatus === 'favorites'
     ? [...favorites].sort((a, b) => {
         if (favSort === 'title') return a.title.localeCompare(b.title)
         if (favSort === 'unread') return (unreadCounts[b.id] || 0) - (unreadCounts[a.id] || 0)
@@ -1729,7 +1872,7 @@ export default function App() {
           <View style={[styles.center, { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode ? 'rgba(18,18,18,0.3)' : 'rgba(255,255,255,0.3)' }]}>
             <ActivityIndicator size="large" color="#007AFF" />
             <Text style={[{ marginTop: 12 }, isDarkMode && styles.textDark]}>
-              {downloadOnlyEpisode ? `${downloadOnlyEpisode.num} ${downloadOnlyEpisode.title} 다운로드 중...` : '데이터 로딩 중...'}
+              {downloadOnlyEpisode ? `${downloadOnlyEpisode.num} ${downloadOnlyEpisode.title} 다운로드 중...` : isAuthorSearchMode ? `'${authorSearchName}' 작가 검색 중...` : '데이터 로딩 중...'}
             </Text>
             {batchProgress && (
               <Text style={[{ marginTop: 6, fontSize: 13, color: '#007AFF', fontWeight: '600' }]}>
@@ -1755,6 +1898,18 @@ export default function App() {
                 }}
               >
                 <Text style={[styles.loadingBackBtnText, isDarkMode && styles.textDark]}>← 에피소드 목록으로</Text>
+              </TouchableOpacity>
+            ) : isAuthorSearchMode ? (
+              <TouchableOpacity
+                style={[styles.loadingBackBtn, isDarkMode && styles.btnDarkGrey]}
+                onPress={() => {
+                  setIsAuthorSearchMode(false)
+                  setAuthorSearchName('')
+                  setIsMoreLoading(false)
+                  setStep('list')
+                }}
+              >
+                <Text style={[styles.loadingBackBtnText, isDarkMode && styles.textDark]}>← 취소</Text>
               </TouchableOpacity>
             ) : null}
           </View>
@@ -2126,7 +2281,14 @@ export default function App() {
                   </View>
                   <View style={{ flex: 1, justifyContent: 'center' }}>
                     <Text style={[styles.title, isDarkMode && styles.textDark, { marginBottom: 6 }]}>{selectedNovel.title}</Text>
-                    <Text style={[styles.authorTag, isDarkMode && styles.textDarkGrey, { marginBottom: 0 }]}>{selectedNovel.author} · {selectedNovel.genre}</Text>
+                    <Text style={[styles.authorTag, isDarkMode && styles.textDarkGrey, { marginBottom: 0 }]}>
+                      {selectedNovel.author ? (
+                        <Text onPress={() => searchByAuthor(selectedNovel.author)} style={styles.authorTagLink}>
+                          {selectedNovel.author}
+                        </Text>
+                      ) : selectedNovel.author}
+                      {' · '}{selectedNovel.genre}
+                    </Text>
                   </View>
                 </View>
                 {novelDetail && (
@@ -2265,6 +2427,19 @@ export default function App() {
             </View>
           </View>
 
+          {isAuthorSearchMode && (
+            <View style={[styles.authorSearchBanner, isDarkMode && styles.authorSearchBannerDark]}>
+              <Text style={[styles.authorSearchBannerText, isDarkMode && styles.textDark]} numberOfLines={1}>
+                ✍️ '{authorSearchName}' 작가 검색결과{!authorSearchExact ? ' (유사 검색)' : ''}
+              </Text>
+              <TouchableOpacity onPress={exitAuthorSearch} style={styles.authorSearchBannerCloseBtn}>
+                <Text style={styles.authorSearchBannerCloseText}>✕ 닫기</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+
+          {!isAuthorSearchMode && (
+          <>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -2312,7 +2487,7 @@ export default function App() {
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
-              style={[styles.sortBarRow, isDarkMode && styles.sortBarRowDark]}
+              style={[styles.sortBarRowScroll, isDarkMode && styles.sortBarRowDark]}
               contentContainerStyle={{ gap: 8, alignItems: 'center' }}
             >
               {[
@@ -2397,6 +2572,8 @@ export default function App() {
                 )
               })}
             </ScrollView>
+          )}
+          </>
           )}
           </>
           )}
@@ -2542,9 +2719,9 @@ export default function App() {
                 </Text>
               </View>
             ) : null}
-            onEndReached={novelStatus === 'favorites' ? null : loadMoreNovels}
+            onEndReached={(!isAuthorSearchMode && novelStatus === 'favorites') ? null : loadMoreNovels}
             onEndReachedThreshold={0.1}
-            ListFooterComponent={isMoreLoading && hasMore && novelStatus !== 'favorites' ? <ActivityIndicator style={{ margin: 20 }} /> : null}
+            ListFooterComponent={isMoreLoading && hasMore && (isAuthorSearchMode || novelStatus !== 'favorites') ? <ActivityIndicator style={{ margin: 20 }} /> : null}
           />
         </View>
       </View>
@@ -2682,6 +2859,7 @@ const styles = StyleSheet.create({
   fontSizeBtnText: { fontSize: 13, fontWeight: 'bold', color: '#333' },
   fontSizeDisplay: { fontSize: 14, fontWeight: 'bold', minWidth: 20, textAlign: 'center', color: '#333' },
   sortBarRow: { flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 6, gap: 8, backgroundColor: '#fff' },
+  sortBarRowScroll: { height: 44, flexDirection: 'row', paddingHorizontal: 16, backgroundColor: '#fff' },
   sortBarRowDark: { backgroundColor: '#121212' },
   sortBtn: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 16, backgroundColor: '#f0f0f0' },
   sortBtnActive: { backgroundColor: '#007AFF' },
@@ -2726,7 +2904,13 @@ const styles = StyleSheet.create({
   epMenuItemText: { fontSize: 15, fontWeight: '500', color: '#333' },
   epMenuDivider: { height: 1, backgroundColor: '#eee', marginHorizontal: 8 },
   epDownloadBtn: { paddingHorizontal: 6, paddingVertical: 2 },
-  tabScrollRow: { maxHeight: 44, backgroundColor: '#f5f5f5', borderBottomWidth: 1, borderBottomColor: '#eee' },
+  tabScrollRow: { height: 44, backgroundColor: '#f5f5f5', borderBottomWidth: 1, borderBottomColor: '#eee' },
+  authorTagLink: { textDecorationLine: 'underline', color: '#007AFF' },
+  authorSearchBanner: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginHorizontal: 16, marginBottom: 12, paddingVertical: 10, paddingHorizontal: 14, backgroundColor: '#eaf2ff', borderRadius: 10 },
+  authorSearchBannerDark: { backgroundColor: '#1c2733' },
+  authorSearchBannerText: { fontSize: 14, fontWeight: '600', color: '#007AFF', flex: 1, marginRight: 10 },
+  authorSearchBannerCloseBtn: { paddingHorizontal: 10, paddingVertical: 5, backgroundColor: '#007AFF', borderRadius: 14 },
+  authorSearchBannerCloseText: { color: '#fff', fontSize: 12, fontWeight: '600' },
   chapterDivider: { flexDirection: 'row', alignItems: 'center', marginVertical: 32, paddingHorizontal: 8 },
   chapterDividerDark: {},
   chapterDividerLine: { flex: 1, height: 1, backgroundColor: '#ddd' },
