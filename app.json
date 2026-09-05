@@ -47,7 +47,8 @@
     "owner": "coffee-plz",
     "plugins": [
       "expo-web-browser",
-      "expo-sharing"
+      "expo-sharing",
+      "expo-status-bar"
     ],
     "runtimeVersion": {
       "policy": "appVersion"
