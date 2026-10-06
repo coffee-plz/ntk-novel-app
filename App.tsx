@@ -11,10 +11,202 @@ import JSZip from 'jszip'
 
 const { width, height } = Dimensions.get('window');
 
-interface Novel { id: string; title: string; author: string; status: string; episodeCount: number; genre: string; thumbnailUrl: string; platform: string; paid: string }
+interface Novel { id: string; title: string; author: string; status: string; episodeCount: number; genre: string; thumbnailUrl: string; platform: string; paid: string; updatedAt?: string }
 interface Episode { id: string; num: string; title: string; date: string; href: string; paid: 'free' | 'partial' | 'paid' | ''; platform: string }
 interface NovelDetail { description: string; tags: string; thumbnail: string; }
 type FilterState = 'none' | 'include' | 'exclude'
+
+interface Site { id: string; name: string; url: string; parser?: 'ntk' | 'inertia' }
+const DEFAULT_SITES: Site[] = [
+  { id: 'main', name: 'NTK', url: 'https://sbxh1.com', parser: 'ntk' },
+  { id: 'bookkor', name: '북코', url: 'https://002.bookkor.com', parser: 'inertia' },
+]
+const normalizeUrl = (raw: string) => {
+  let u = raw.trim()
+  if (!u.startsWith('http://') && !u.startsWith('https://')) u = 'https://' + u
+  return u.endsWith('/') ? u.slice(0, -1) : u
+}
+const toAbsUrl = (u: string, base: string) => !u ? '' : /^https?:\/\//.test(u) ? u : base + u
+
+const INERTIA_GENRES = ['판타지', '무협', '19금', '현대', '로맨스', '로맨스 판타지', 'BL', '라노벨', '기타']
+  .map(g => ({ label: g, value: g }))
+
+const buildInertiaListUrl = (
+  page: number, status: string, genreStates: Record<string, FilterState>, sort: string, keyword: string = ''
+) => {
+  const parts: string[] = []
+  if (keyword) parts.push(`keyword=${encodeURIComponent(keyword)}`)
+  if (status !== 'all') {
+    const statusKo = status === 'completed' ? '완결' : '연재중'
+    parts.push(`status=${encodeURIComponent(statusKo)}`)
+  }
+  Object.entries(genreStates).filter(([, st]) => st === 'include')
+    .forEach(([v], i) => parts.push(`genres[${i}]=${encodeURIComponent(v)}`))
+  parts.push(`sort=${sort === 'asc' ? 'asc' : 'desc'}`)
+  parts.push(`page=${page}`)
+  return '/?' + parts.join('&')
+}
+
+const makeFetchNovelsInertiaJS = (
+  page: number, status: string, genreStates: Record<string, FilterState>, sort: string, keyword: string = ''
+) => {
+  const url = buildInertiaListUrl(page, status, genreStates, sort, keyword)
+  return `(function() {
+    fetch(${JSON.stringify(url)}, { headers: { 'Accept': 'text/html' } })
+      .then(function(r) { return r.text(); })
+      .then(function(html) {
+        var el = new DOMParser().parseFromString(html, 'text/html').querySelector('script[data-page]');
+        var props = JSON.parse(el.textContent).props;
+        var pg = props.comics;
+        if (!pg || !Array.isArray(pg.data)) {
+          window.ReactNativeWebView.postMessage(JSON.stringify({
+            type: 'debug',
+            html: '[inertia-list] comics 없음\\nurl=' + ${JSON.stringify(url)} + '\\npropsKeys=' + Object.keys(props).join(',')
+          }));
+          window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'novels', data: { novels: [], total: 0 }, page: ${page}, status: '${status}', hasMore: false }));
+          return;
+        }
+        var items = pg.data.map(function(it) {
+          var genres = (it.tags || []).filter(function(t){ return t && t.type === 'genre'; })
+            .map(function(t){ return (t.name && t.name.ko) || ''; }).filter(Boolean);
+          var th = it.thumbnail ? '/storage/' + it.thumbnail : '';
+          var done = !!it.completed_at || (it.metadata && it.metadata.ntk_status === 'completed');
+          var le = it.latest_episode || {};
+          return {
+            id: it.slug || '',
+            title: it.title || '',
+            author: '',
+            status: done ? 'completed' : '',
+            episodeCount: le.sort || 0,
+            genre: genres.join(', '),
+            thumbnailUrl: th,
+            platform: '',
+            paid: '',
+            updatedAt: String(le.published_at || it.updated_at || '').slice(0, 10)
+          };
+        }).filter(function(n){ return n.id && n.title; });
+        window.ReactNativeWebView.postMessage(JSON.stringify({
+          type: 'novels',
+          data: { novels: items, total: pg.total || items.length },
+          page: ${page}, status: '${status}',
+          hasMore: pg.current_page < pg.last_page
+        }));
+      })
+      .catch(function(e) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: String(e.message || e) }));
+      });
+  })(); true;`
+}
+
+const makeFetchEpisodesInertiaJS = (slug: string) => `(function() {
+  var base = '/' + encodeURIComponent(${JSON.stringify(slug)});
+  function getProps(html) {
+    var doc = new DOMParser().parseFromString(html, 'text/html');
+    var el = doc.querySelector('script[data-page]');
+    if (!el) throw new Error('data-page 없음');
+    return JSON.parse(el.textContent).props;
+  }
+  function getPage(n) {
+    return fetch(base + '?page=' + n, { headers: { 'Accept': 'text/html' } })
+      .then(function(r) { return r.text(); })
+      .then(getProps);
+  }
+  function mapEp(e) {
+    var title = e.title || '';
+    return {
+      id: String(e.id),
+      href: base + '/' + e.slug,
+      num: String(e.sort),
+      title: title.replace(/^\\s*\\d+\\s*화\\s*/, '') || title,
+      date: (e.published_at || '').slice(0, 10),
+      paid: 'free',
+      platform: ''
+    };
+  }
+  getPage(1).then(function(p1) {
+    var c = p1.comic, ep = p1.episodes;
+    var rest = [];
+    for (var i = 2; i <= (ep.last_page || 1); i++) rest.push(getPage(i));
+    return Promise.all(rest).then(function(pages) {
+      var all = ep.data.slice();
+      pages.forEach(function(p) { all = all.concat(p.episodes.data); });
+      all.sort(function(a, b) { return b.sort - a.sort; });
+      window.ReactNativeWebView.postMessage(JSON.stringify({
+        type: 'episodes',
+        data: {
+          info: {
+            description: c.description || '줄거리 정보가 없습니다.',
+            thumbnail: c.thumbnail ? '/storage/' + c.thumbnail : '',
+            tags: (c.tags || []).filter(function(t) { return t.type === 'keyword'; })
+              .map(function(t) { return '#' + ((t.name && t.name.ko) || ''); }).join(' ')
+          },
+          items: all.map(mapEp),
+          hasOlder: false,
+          cursor: null
+        }
+      }));
+    });
+  }).catch(function(e) {
+    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: String(e.message || e) }));
+  });
+})(); true;`
+
+const makeFetchBodyInertiaJS = (href: string) => `(function() {
+  fetch(${JSON.stringify(href)}, { headers: { 'Accept': 'text/html' } })
+    .then(function(r) { return r.text(); })
+    .then(function(html) {
+      var doc = new DOMParser().parseFromString(html, 'text/html');
+      var art = doc.querySelector('article.novel-reader');
+      var text = '';
+      if (art) {
+        text = Array.from(art.querySelectorAll('p'))
+          .map(function(p) { return (p.textContent || '').replace(/\\u00a0/g, ' ').trim(); })
+          .filter(function(t) { return t.length > 0; })
+          .join('\\n\\n');
+        if (!text) text = (art.textContent || '').trim();
+      }
+      if (text.length < 10 && !window.__bkDbg) {
+        window.__bkDbg = true;
+        var el = doc.querySelector('script[data-page]');
+        var keys = '';
+        try { keys = Object.keys(JSON.parse(el.textContent).props).join(','); } catch (e) {}
+        window.ReactNativeWebView.postMessage(JSON.stringify({
+          type: 'debug',
+          html: '[inertia-body] href=' + ${JSON.stringify(href)} + '\\nhasArticle=' + !!art + ' propsKeys=' + keys + '\\n\\n' + html.slice(0, 3000)
+        }));
+      }
+      window.ReactNativeWebView.postMessage(JSON.stringify({
+        type: 'reader',
+        text: text.length >= 10 ? text : '본문을 불러오지 못했습니다.'
+      }));
+    })
+    .catch(function(e) {
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: String(e.message || e) }));
+    });
+})(); true;`
+
+const makeFetchNovelInfoInertiaJS = (slug: string) => `(function() {
+  fetch('/' + encodeURIComponent(${JSON.stringify(slug)}), { headers: { 'Accept': 'text/html' } })
+    .then(function(r) { return r.text(); })
+    .then(function(html) {
+      var el = new DOMParser().parseFromString(html, 'text/html').querySelector('script[data-page]');
+      var p = JSON.parse(el.textContent).props;
+      var c = p.comic;
+      var first = (p.episodes && p.episodes.data && p.episodes.data[0]) || {};
+      window.ReactNativeWebView.postMessage(JSON.stringify({
+        type: 'novelInfo',
+        data: {
+          id: ${JSON.stringify(slug)}, title: c.title || '', author: '',
+          genre: (c.tags || []).filter(function(t) { return t.type === 'genre'; }).map(function(t) { return t.name.ko; }).join(', '),
+          status: c.completed_at ? 'completed' : '',
+          episodeCount: first.sort || (p.episodes ? p.episodes.total : 0) || 0,
+          thumbnailUrl: c.thumbnail ? '/storage/' + c.thumbnail : '',
+          platform: '', paid: ''
+        }
+      }));
+    })
+    .catch(function(e) { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: String(e.message || e) })); });
+})(); true;`
 
 const FILTER_DATA = {
   genres: [
@@ -453,8 +645,20 @@ export default function App() {
   const [showGenreModal, setShowGenreModal] = useState(false)
   const [showSettingsModal, setShowSettingsModal] = useState(false)
   const [isDarkMode, setIsDarkMode] = useState(false)
-  const [baseDomain, setBaseDomain] = useState('https://sbxh1.com')
-  const [inputDomain, setInputDomain] = useState('https://sbxh1.com')
+  const [sites, setSites] = useState<Site[]>(DEFAULT_SITES)
+  const [activeSiteId, setActiveSiteId] = useState('main')
+  const [inputDomain, setInputDomain] = useState('')
+  const [newSiteName, setNewSiteName] = useState('')
+  const [newSiteUrl, setNewSiteUrl] = useState('')
+  const [newSiteParser, setNewSiteParser] = useState<'ntk' | 'inertia'>('inertia')
+  const activeSite = sites.find(x => x.id === activeSiteId) || sites[0]
+  const baseDomain = activeSite.url
+  const isInertia = activeSite.parser === 'inertia'
+  // main 사이트는 기존 키를 그대로 사용 (기존 데이터 호환)
+  const sk = (key: string, siteId: string = activeSiteId) => siteId === 'main' ? key : `${key}__${siteId}`
+  const dlRoot = (siteId: string = activeSiteId) =>
+    `${FileSystem.documentDirectory}downloads${siteId === 'main' ? '' : '_' + siteId}/`
+  useEffect(() => { setInputDomain(activeSite.url) }, [activeSite.url])
   const [isMoreLoading, setIsMoreLoading] = useState(false)
   const [selectedNovel, setSelectedNovel] = useState<Novel | null>(null)
   const [episodes, setEpisodes] = useState<Episode[]>([])
@@ -536,6 +740,14 @@ export default function App() {
     }
   }, [step])
 
+  const buildNovelsJS = (
+    page: number, status: string,
+    g: Record<string, FilterState>, p: Record<string, FilterState>, t: Record<string, FilterState>,
+    search: string = '', sort: string = ''
+  ) => isInertia
+    ? makeFetchNovelsInertiaJS(page, status, g, sort, search)
+    : makeFetchNovelsJS(page, status, g, p, t, search, sort)
+
   const handleRefresh = () => {
     if (isAuthorSearchMode) {
       setIsRefreshing(true)
@@ -555,7 +767,7 @@ export default function App() {
     setPage(1)
     setHasMore(true)
     fetchedRef.current = true
-    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery, novelSort))
+    webviewRef.current?.injectJavaScript(buildNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery, novelSort))
   }
 
   const refreshUnreadCounts = () => {
@@ -579,7 +791,7 @@ export default function App() {
 
   const saveReadingPosition = async (yOffset: number) => {
     if (!selectedNovel || !selectedEpisode) return;
-    const storageKey = `SAVED_POS_${selectedNovel.id}_${selectedEpisode.id}`;
+    const storageKey = sk(`SAVED_POS_${selectedNovel.id}_${selectedEpisode.id}`);
     try {
       await AsyncStorage.setItem(storageKey, String(yOffset));
     } catch (e) { console.log(e); }
@@ -587,7 +799,7 @@ export default function App() {
 
   const loadReadingPosition = async () => {
     if (!selectedNovel || !selectedEpisode) return;
-    const storageKey = `SAVED_POS_${selectedNovel.id}_${selectedEpisode.id}`;
+    const storageKey = sk(`SAVED_POS_${selectedNovel.id}_${selectedEpisode.id}`);
     try {
       const savedOffset = await AsyncStorage.getItem(storageKey);
       if (savedOffset !== null && readerScrollRef.current) {
@@ -605,38 +817,46 @@ export default function App() {
     }
   }, [step, readerText]);
 
+  // 전역 설정 (1회)
   useEffect(() => {
     (async () => {
       try {
-        const savedHistory = await AsyncStorage.getItem('novelReadHistory')
-        if (savedHistory) setReadHistory(JSON.parse(savedHistory))
-        
-        const savedReadEpisodes = await AsyncStorage.getItem('novelReadEpisodes')
-        if (savedReadEpisodes) setReadEpisodes(JSON.parse(savedReadEpisodes))
+        const dm = await AsyncStorage.getItem('isDarkMode')
+        if (dm) setIsDarkMode(JSON.parse(dm))
+        const fs = await AsyncStorage.getItem('readerFontSize')
+        if (fs) setReaderFontSize(Number(fs))
 
-        const savedDarkMode = await AsyncStorage.getItem('isDarkMode')
-        if (savedDarkMode) setIsDarkMode(JSON.parse(savedDarkMode))
-
-        const savedFontSize = await AsyncStorage.getItem('readerFontSize')
-        if (savedFontSize) setReaderFontSize(Number(savedFontSize))
-
-        const savedDomain = await AsyncStorage.getItem('baseDomain')
-        if (savedDomain) {
-          setBaseDomain(savedDomain)
-          setInputDomain(savedDomain)
+        let loaded: Site[]
+        const savedSites = await AsyncStorage.getItem('sites')
+        if (savedSites) {
+          loaded = JSON.parse(savedSites)
+        } else {
+          const oldDomain = await AsyncStorage.getItem('baseDomain')
+          loaded = DEFAULT_SITES.map(x => x.id === 'main' && oldDomain ? { ...x, url: oldDomain } : x)
         }
-
-        const savedFavorites = await AsyncStorage.getItem('novelFavorites')
-        if (savedFavorites) setFavorites(JSON.parse(savedFavorites))
-
-        const savedDownloadEnabled = await AsyncStorage.getItem('novelDownloadEnabled')
-        if (savedDownloadEnabled) setDownloadEnabled(JSON.parse(savedDownloadEnabled))
-
-        const savedDownloadedNovels = await AsyncStorage.getItem('downloadedNovelsMeta')
-        if (savedDownloadedNovels) setDownloadedNovels(JSON.parse(savedDownloadedNovels))
+        setSites(loaded)
+        const savedActive = await AsyncStorage.getItem('activeSiteId')
+        if (savedActive && loaded.some(x => x.id === savedActive)) setActiveSiteId(savedActive)
       } catch (e) { console.log(e) }
     })()
   }, [])
+
+  // 사이트별 데이터 (사이트가 바뀔 때마다)
+  useEffect(() => {
+    (async () => {
+      const get = async (k: string, fb: any) => {
+        try {
+          const v = await AsyncStorage.getItem(sk(k, activeSiteId))
+          return v ? JSON.parse(v) : fb
+        } catch (e) { return fb }
+      }
+      setReadHistory(await get('novelReadHistory', {}))
+      setReadEpisodes(await get('novelReadEpisodes', {}))
+      setFavorites(await get('novelFavorites', []))
+      setDownloadEnabled(await get('novelDownloadEnabled', {}))
+      setDownloadedNovels(await get('downloadedNovelsMeta', {}))
+    })()
+  }, [activeSiteId])
 
   const changeFontSize = async (amount: number) => {
     const nextSize = Math.max(12, Math.min(30, readerFontSize + amount))
@@ -664,7 +884,7 @@ export default function App() {
     setStep('loading')
     savedScrollOffset.current = 0
     listScrollRef.current?.scrollToOffset({ offset: 0, animated: false })
-    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, status, gStates, pStates, tStates, search, sort))
+    webviewRef.current?.injectJavaScript(buildNovelsJS(1, status, gStates, pStates, tStates, search, sort))
   }
 
   const searchByAuthor = (author: string) => {
@@ -703,7 +923,8 @@ export default function App() {
   }
 
   const switchSort = (sort: string) => {
-    if (sort === novelSort) return
+    if ((sort || 'desc') === (novelSort || 'desc') && isInertia) return
+    if (!isInertia && sort === novelSort) return
     setNovelSort(sort)
     const targetStatus = novelStatus === 'favorites' ? 'ongoing-or-hiatus' : novelStatus
     if (novelStatus === 'favorites') setNovelStatus(targetStatus)
@@ -720,26 +941,26 @@ export default function App() {
         updatedFavorites = [...favorites, novel]
       }
       setFavorites(updatedFavorites)
-      await AsyncStorage.setItem('novelFavorites', JSON.stringify(updatedFavorites))
+      await AsyncStorage.setItem(sk('novelFavorites'), JSON.stringify(updatedFavorites))
     } catch (e) { console.log(e) }
   }
 
   const addHistoryItemToFavorites = (item: Novel) => {
     pendingFavoriteRef.current = { id: item.id, title: item.title }
-    webviewRef.current?.injectJavaScript(makeFetchNovelInfoJS(item.id))
+    webviewRef.current?.injectJavaScript(isInertia ? makeFetchNovelInfoInertiaJS(item.id) : makeFetchNovelInfoJS(item.id))
   }
 
   const setDownloadPreference = async (novelId: string, enabled: boolean) => {
     setDownloadEnabled(prev => {
       const updated = { ...prev, [novelId]: enabled }
-      AsyncStorage.setItem('novelDownloadEnabled', JSON.stringify(updated)).catch(e => console.log(e))
+      AsyncStorage.setItem(sk('novelDownloadEnabled'), JSON.stringify(updated)).catch(e => console.log(e))
       return updated
     })
   }
 
   const saveEpisodeToDownload = async (novel: Novel, episode: Episode, text: string) => {
     try {
-      const dir = `${FileSystem.documentDirectory}downloads/${novel.id}/`
+      const dir = `${dlRoot()}${novel.id}/`
       const dirInfo = await FileSystem.getInfoAsync(dir)
       if (!dirInfo.exists) {
         await FileSystem.makeDirectoryAsync(dir, { intermediates: true })
@@ -768,7 +989,7 @@ export default function App() {
             }
           }
         }
-        AsyncStorage.setItem('downloadedNovelsMeta', JSON.stringify(updated)).catch(e => console.log(e))
+        AsyncStorage.setItem(sk('downloadedNovelsMeta'), JSON.stringify(updated)).catch(e => console.log(e))
         return updated
       })
     } catch (e) { console.log('다운로드 저장 오류', e) }
@@ -779,7 +1000,7 @@ export default function App() {
       const entry = downloadedNovels[novelId]
       const meta = entry?.episodes[episodeId]
       if (!entry || !meta) return
-      const dir = `${FileSystem.documentDirectory}downloads/${novelId}/`
+      const dir = `${dlRoot()}${novelId}/`
       await FileSystem.deleteAsync(dir + meta.fileName, { idempotent: true })
       setDownloadedNovels(prev => {
         const existing = prev[novelId]
@@ -792,7 +1013,7 @@ export default function App() {
         } else {
           updated[novelId] = { ...existing, episodes: newEpisodes }
         }
-        AsyncStorage.setItem('downloadedNovelsMeta', JSON.stringify(updated)).catch(e => console.log(e))
+        AsyncStorage.setItem(sk('downloadedNovelsMeta'), JSON.stringify(updated)).catch(e => console.log(e))
         return updated
       })
     } catch (e) { console.log(e) }
@@ -803,7 +1024,7 @@ export default function App() {
     if (!entry) return
     setIsZipping(true)
     try {
-      const dir = `${FileSystem.documentDirectory}downloads/${novelId}/`
+      const dir = `${dlRoot()}${novelId}/`
       const dirInfo = await FileSystem.getInfoAsync(dir)
       if (!dirInfo.exists) {
         Alert.alert('알림', '저장된 화가 없습니다.')
@@ -838,12 +1059,12 @@ export default function App() {
 
   const deleteNovelDownload = async (novelId: string) => {
     try {
-      const dir = `${FileSystem.documentDirectory}downloads/${novelId}/`
+      const dir = `${dlRoot()}${novelId}/`
       await FileSystem.deleteAsync(dir, { idempotent: true })
       setDownloadedNovels(prev => {
         const updated = { ...prev }
         delete updated[novelId]
-        AsyncStorage.setItem('downloadedNovelsMeta', JSON.stringify(updated)).catch(e => console.log(e))
+        AsyncStorage.setItem(sk('downloadedNovelsMeta'), JSON.stringify(updated)).catch(e => console.log(e))
         return updated
       })
     } catch (e) { console.log(e) }
@@ -866,7 +1087,9 @@ export default function App() {
     const setter = tab === 'genres' ? setGenreStates : tab === 'platforms' ? setPlatformStates : setTagStates
     setter(prev => {
       const current = prev[value] || 'none'
-      const next: FilterState = current === 'none' ? 'include' : current === 'include' ? 'exclude' : 'none'
+      const next: FilterState = isInertia
+        ? (current === 'none' ? 'include' : 'none')
+        : (current === 'none' ? 'include' : current === 'include' ? 'exclude' : 'none')
       const newStates = { ...prev, [value]: next }
       if (next === 'none') delete newStates[value]
       return newStates
@@ -907,11 +1130,11 @@ export default function App() {
       }
       const newHistory = { ...readHistory, [novelId]: entry }
       setReadHistory(newHistory)
-      await AsyncStorage.setItem('novelReadHistory', JSON.stringify(newHistory))
+      await AsyncStorage.setItem(sk('novelReadHistory'), JSON.stringify(newHistory))
       
       const newReadEpisodes = { ...readEpisodes, [`${novelId}_${episode.id}`]: true }
       setReadEpisodes(newReadEpisodes)
-      await AsyncStorage.setItem('novelReadEpisodes', JSON.stringify(newReadEpisodes))
+      await AsyncStorage.setItem(sk('novelReadEpisodes'), JSON.stringify(newReadEpisodes))
     } catch (e) { console.log(e) }
   }
 
@@ -937,24 +1160,90 @@ export default function App() {
     Alert.alert('복사 완료', '디버그 내용이 클립보드에 복사됐습니다.')
   }
 
+  const resetSession = () => {
+    isBatchActiveRef.current = false
+    downloadQueueRef.current = []
+    downloadOnlyEpisodeRef.current = null
+    downloadInProgressRef.current = false
+    fullLoadModeRef.current = null
+    readerUrlRef.current = ''
+    fetchedRef.current = false
+    pendingFavoriteRef.current = null
+    setDownloadOnlyEpisode(null)
+    setBatchProgress(null)
+    setIsPreparingFullDownload(false)
+    setIsAutoLoadingAllEpisodes(false)
+    setShowCaptchaWebView(false)
+    setCaptchaPendingEpisode(null)
+    setIsAuthorSearchMode(false)
+    setAuthorSearchName('')
+    setSelectedNovel(null)
+    setEpisodes([])
+    setNovels([])
+    setPage(1)
+    setHasMore(true)
+    setNovelSort('')
+    setGenreStates({})
+    setPlatformStates({})
+    setTagStates({})
+    setFilterModalTab('genres')
+    setStep('auth')
+    setClearCacheKey(k => k + 1)
+  }
+
+  const switchSite = async (siteId: string, opts?: { searchTitle?: string }) => {
+    if (siteId === activeSiteId && !opts) return
+    try { await AsyncStorage.setItem('activeSiteId', siteId) } catch (e) { console.log(e) }
+    resetSession()
+    const target = sites.find(x => x.id === siteId)
+    if (opts?.searchTitle) {
+      setNovelStatus(target?.parser === 'inertia' ? 'all' : 'ongoing-or-hiatus')
+      setSearchQuery(opts.searchTitle)
+      setAppliedSearchQuery(opts.searchTitle)
+    } else {
+      setNovelStatus('favorites')
+      setSearchQuery('')
+      setAppliedSearchQuery('')
+    }
+    setActiveSiteId(siteId)
+    setShowSettingsModal(false)
+    setShowEpMenu(false)
+  }
+
+  const addSite = async () => {
+    if (!newSiteName.trim() || !newSiteUrl.trim()) {
+      Alert.alert('알림', '이름과 주소를 모두 입력하세요.')
+      return
+    }
+    const site: Site = { id: `s${Date.now()}`, name: newSiteName.trim(), url: normalizeUrl(newSiteUrl), parser: newSiteParser }
+    const next = [...sites, site]
+    setSites(next)
+    await AsyncStorage.setItem('sites', JSON.stringify(next))
+    setNewSiteName('')
+    setNewSiteUrl('')
+  }
+
+  const removeSite = (id: string) => {
+    if (id === 'main') return
+    Alert.alert('사이트 삭제', '이 사이트의 즐겨찾기/기록은 목록에서 숨겨집니다(저장된 파일은 남아있음). 삭제할까요?', [
+      { text: '취소', style: 'cancel' },
+      { text: '삭제', style: 'destructive', onPress: async () => {
+        const next = sites.filter(x => x.id !== id)
+        setSites(next)
+        await AsyncStorage.setItem('sites', JSON.stringify(next))
+        if (activeSiteId === id) switchSite('main')
+      } }
+    ])
+  }
+
   const saveSettings = async () => {
     try {
-      let formattedDomain = inputDomain.trim()
-      if (!formattedDomain.startsWith('http://') && !formattedDomain.startsWith('https://')) {
-        formattedDomain = 'https://' + formattedDomain
-      }
-      if (formattedDomain.endsWith('/')) {
-        formattedDomain = formattedDomain.slice(0, -1)
-      }
-      if (formattedDomain !== baseDomain) {
-        setBaseDomain(formattedDomain)
-        setInputDomain(formattedDomain)
-        await AsyncStorage.setItem('baseDomain', formattedDomain)
-        
-        fetchedRef.current = false
-        setStep('auth')
-        setNovels([])
-        setClearCacheKey(prev => prev + 1)
+      const u = normalizeUrl(inputDomain)
+      if (u !== activeSite.url) {
+        const next = sites.map(x => x.id === activeSiteId ? { ...x, url: u } : x)
+        setSites(next)
+        await AsyncStorage.setItem('sites', JSON.stringify(next))
+        resetSession()
       }
       setShowSettingsModal(false)
     } catch (e) { console.log(e) }
@@ -995,8 +1284,7 @@ export default function App() {
       if (msg.type === 'novels') {
         const newNovels = msg.data.novels || []
         setIsRefreshing(false)
-        if (msg.hasMore === false || newNovels.length < 20) setHasMore(false)
-        else setHasMore(true)
+        setHasMore(msg.hasMore !== false)
         
         if (msg.page === 1) setNovels(newNovels)
         else setNovels(prev => [...prev, ...newNovels])
@@ -1063,10 +1351,13 @@ export default function App() {
               batchFailedRef.current.push(ep)
               // 연속 실패 시 캡챠 가능성 — 웹뷰로 통과 유도
               const url = ep.href.startsWith('http') ? ep.href : `${baseDomain}${ep.href}`
-              setCaptchaPendingEpisode(ep)
-              setShowCaptchaWebView(true)
               setBatchProgress({ done: batchDoneRef.current, total: batchTotalRef.current })
-              // 배치는 유저가 캡챠 통과 후 재개
+              if (isInertia) {
+                setTimeout(() => processBatchQueue(), 350)
+              } else {
+                setCaptchaPendingEpisode(ep)
+                setShowCaptchaWebView(true)
+              }
             } else {
               setBatchProgress({ done: batchDoneRef.current, total: batchTotalRef.current })
               setTimeout(() => processBatchQueue(), 350)
@@ -1075,9 +1366,13 @@ export default function App() {
             if (ok) {
               Alert.alert('다운로드 완료', `${ep.num} ${ep.title}\n저장되었습니다.`)
             } else {
-              const url = ep.href.startsWith('http') ? ep.href : `${baseDomain}${ep.href}`
-              setCaptchaPendingEpisode(ep)
-              setShowCaptchaWebView(true)
+              if (isInertia) {
+                Alert.alert('다운로드 실패', `${ep.num} ${ep.title}
+본문을 불러오지 못했습니다.`)
+              } else {
+                setCaptchaPendingEpisode(ep)
+                setShowCaptchaWebView(true)
+              }
             }
             setStep('episodes')
           }
@@ -1130,7 +1425,7 @@ export default function App() {
           setFavorites(prev => {
             if (prev.some(fav => fav.id === newNovel.id)) return prev
             const updated = [...prev, newNovel]
-            AsyncStorage.setItem('novelFavorites', JSON.stringify(updated)).catch(e => console.log(e))
+            AsyncStorage.setItem(sk('novelFavorites'), JSON.stringify(updated)).catch(e => console.log(e))
             return updated
           })
         }
@@ -1148,11 +1443,19 @@ export default function App() {
             batchDoneRef.current += 1
             batchFailedRef.current.push(ep)
             setBatchProgress({ done: batchDoneRef.current, total: batchTotalRef.current })
-            setCaptchaPendingEpisode(ep)
-            setShowCaptchaWebView(true)
+            if (isInertia) {
+              setTimeout(() => processBatchQueue(), 350)
+            } else {
+              setCaptchaPendingEpisode(ep)
+              setShowCaptchaWebView(true)
+            }
           } else {
-            setCaptchaPendingEpisode(ep)
-            setShowCaptchaWebView(true)
+            if (isInertia) {
+              Alert.alert('다운로드 실패', `${ep.num} ${ep.title}\n네트워크 오류가 발생했습니다.`)
+            } else {
+              setCaptchaPendingEpisode(ep)
+              setShowCaptchaWebView(true)
+            }
             setStep('episodes')
           }
         } else if (step === 'loading') setStep('list')
@@ -1181,7 +1484,7 @@ export default function App() {
       if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes(domainKey)) {
         fetchedRef.current = true
         if (novelStatus !== 'favorites') {
-          webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery))
+          webviewRef.current?.injectJavaScript(buildNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery))
         } else {
           setStep('list')
         }
@@ -1240,7 +1543,7 @@ export default function App() {
     }
     if (novelStatus === 'favorites' || novelStatus === 'history' || novelStatus === 'downloads' || isMoreLoading || !hasMore || step !== 'list') return
     setIsMoreLoading(true)
-    webviewRef.current?.injectJavaScript(makeFetchNovelsJS(page + 1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery, novelSort))
+    webviewRef.current?.injectJavaScript(buildNovelsJS(page + 1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery, novelSort))
   }
 
   const fetchEpisodes = (novel: Novel) => {
@@ -1257,7 +1560,7 @@ export default function App() {
     setIsAutoLoadingAllEpisodes(false)
     setPrepareFullDownloadCount(0)
     setTimeout(() => {
-      webviewRef.current?.injectJavaScript(makeFetchEpisodesJS(novel.id))
+      webviewRef.current?.injectJavaScript(isInertia ? makeFetchEpisodesInertiaJS(novel.id) : makeFetchEpisodesJS(novel.id))
     }, 100)
   }
 
@@ -1326,6 +1629,19 @@ export default function App() {
     }, 50)
   }
 
+  const startBodyLoad = (episode: Episode) => {
+    if (isInertia) {
+      readerUrlRef.current = ''
+      setTimeout(() => {
+        webviewRef.current?.injectJavaScript(makeFetchBodyInertiaJS(episode.href))
+      }, 50)
+      return
+    }
+    const url = episode.href.startsWith('http') ? episode.href : `${baseDomain}${episode.href}`
+    readerUrlRef.current = url
+    setClearCacheKey(prev => prev + 1)
+  }
+
   const openReader = (episode: Episode) => {
     if (selectedNovel) saveReadHistory(selectedNovel.id, episode, selectedNovel)
     setSelectedEpisode(episode)
@@ -1337,9 +1653,7 @@ export default function App() {
     loadingNextChapterRef.current = false
     appendEpisodeRef.current = null
     setShowReaderUI(true)
-    const url = episode.href.startsWith('http') ? episode.href : `${baseDomain}${episode.href}`
-    readerUrlRef.current = url
-    setClearCacheKey(prev => prev + 1)
+    startBodyLoad(episode)
   }
 
   const openDownloadedReader = async (episode: Episode) => {
@@ -1354,7 +1668,7 @@ export default function App() {
     try {
       const meta = downloadedNovels[selectedNovel.id]?.episodes[episode.id]
       if (!meta) throw new Error('저장된 파일 정보를 찾을 수 없습니다.')
-      const dir = `${FileSystem.documentDirectory}downloads/${selectedNovel.id}/`
+      const dir = `${dlRoot()}${selectedNovel.id}/`
       const text = await FileSystem.readAsStringAsync(dir + meta.fileName, { encoding: 'utf8' })
       setReaderText(text)
       setScrollProgress(0)
@@ -1384,9 +1698,7 @@ export default function App() {
     appendEpisodeRef.current = null
     loadingNextChapterRef.current = false
     setStep('loading')
-    const url = episode.href.startsWith('http') ? episode.href : `${baseDomain}${episode.href}`
-    readerUrlRef.current = url
-    setClearCacheKey(prev => prev + 1)
+    startBodyLoad(episode)
   }
 
   const redownloadEpisode = async (episode: Episode) => {
@@ -1413,9 +1725,7 @@ export default function App() {
     appendEpisodeRef.current = null
     loadingNextChapterRef.current = false
     setStep('loading')
-    const url = next.href.startsWith('http') ? next.href : `${baseDomain}${next.href}`
-    readerUrlRef.current = url
-    setClearCacheKey(prev => prev + 1)
+    startBodyLoad(next)
   }
 
   const finishBatchDownload = () => {
@@ -1706,7 +2016,7 @@ export default function App() {
               if (novelStatus !== 'favorites' && novelStatus !== 'history') {
                 setStep('loading')
                 setTimeout(() => {
-                  webviewRef.current?.injectJavaScript(makeFetchNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery, novelSort))
+                  webviewRef.current?.injectJavaScript(buildNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery, novelSort))
                 }, 800) 
               } else {
                 setStep('list')
@@ -1720,7 +2030,7 @@ export default function App() {
         <WebView
           key={clearCacheKey}
           ref={webviewRef}
-          source={{ uri: readerUrlRef.current && step === 'loading' ? readerUrlRef.current : `${baseDomain}/novel` }}
+          source={{ uri: readerUrlRef.current && step === 'loading' ? readerUrlRef.current : `${baseDomain}${isInertia ? '/' : '/novel'}` }}
           style={{ flex: 1 }}
           javaScriptEnabled={true}
           domStorageEnabled={true}
@@ -1747,6 +2057,7 @@ export default function App() {
             </TouchableOpacity>
           </View>
 
+          {!isInertia && (
           <View style={[styles.filterTabContainer, isDarkMode && styles.filterTabContainerDark]}>
             <TouchableOpacity 
               style={[styles.filterSubTab, filterModalTab === 'genres' && styles.filterSubTabActive]} 
@@ -1772,15 +2083,15 @@ export default function App() {
                 태그 ({activeTagCount})
               </Text>
             </TouchableOpacity>
-          </View>
+          </View>)}
 
           <TouchableOpacity style={[styles.clearBtn, isDarkMode && styles.btnDarkGrey]} onPress={clearAllFilters}>
             <Text style={[styles.clearBtnText, isDarkMode && styles.textDark]}>모든 필터 초기화 ({totalActiveFilterCount}개 선택됨)</Text>
           </TouchableOpacity>
-          <Text style={styles.genreHint}>1번 선택 = 포함 ✓ 2번 선택 = 제외 ✕ 3번 선택 = 해제</Text>
+          <Text style={styles.genreHint}>{isInertia ? '선택 = 포함 ✓, 다시 누르면 해제' : '1번 선택 = 포함 ✓ 2번 선택 = 제외 ✕ 3번 선택 = 해제'}</Text>
         
           <ScrollView contentContainerStyle={styles.genreGrid}>
-            {FILTER_DATA[filterModalTab].map(item => {
+            {(isInertia ? INERTIA_GENRES : FILTER_DATA[filterModalTab]).map(item => {
               const currentStates = filterModalTab === 'genres' ? genreStates : filterModalTab === 'platforms' ? platformStates : tagStates
               const state = currentStates[item.value] || 'none'
               return (
@@ -1810,7 +2121,8 @@ export default function App() {
 
       <Modal visible={showSettingsModal} animationType="fade" transparent={true}>
         <View style={styles.modalOverlay}>
-          <View style={[styles.settingsBox, isDarkMode && styles.settingsBoxDark]}>
+          <View style={[styles.settingsBox, isDarkMode && styles.settingsBoxDark, { maxHeight: '88%' }]}>
+          <ScrollView keyboardShouldPersistTaps="handled">
             <Text style={[styles.settingsTitle, isDarkMode && styles.textDark]}>설정</Text>
           
             <View style={styles.settingItem}>
@@ -1821,7 +2133,7 @@ export default function App() {
             </View>
 
             <View style={styles.settingItemVertical}>
-              <Text style={[styles.settingLabel, isDarkMode && styles.textDark]}>접속 도메인 변경</Text>
+              <Text style={[styles.settingLabel, isDarkMode && styles.textDark]}>현재 사이트 주소 수정 (주소가 바뀌었을 때)</Text>
               <TextInput
                 style={[styles.domainInput, isDarkMode && styles.domainInputDark]}
                 value={inputDomain}
@@ -1833,12 +2145,54 @@ export default function App() {
               />
             </View>
 
+            <View style={styles.settingItemVertical}>
+              <Text style={[styles.settingLabel, isDarkMode && styles.textDark]}>사이트 목록 (현재: {activeSite.name})</Text>
+              {sites.map(x => (
+                <View key={x.id} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 6, gap: 6 }}>
+                  <TouchableOpacity
+                    style={{ flex: 1, padding: 10, borderRadius: 8, backgroundColor: x.id === activeSiteId ? '#007AFF' : (isDarkMode ? '#2c2c2c' : '#f0f0f0') }}
+                    onPress={() => switchSite(x.id)}>
+                    <Text style={{ fontWeight: '600', color: x.id === activeSiteId ? '#fff' : (isDarkMode ? '#e0e0e0' : '#333') }}>
+                      {x.name} {x.parser === 'inertia' ? '(Inertia형)' : '(기본형)'}
+                    </Text>
+                    <Text style={{ fontSize: 11, color: x.id === activeSiteId ? '#dbeaff' : '#999' }}>{x.url}</Text>
+                  </TouchableOpacity>
+                  {x.id !== 'main' && (
+                    <TouchableOpacity onPress={() => removeSite(x.id)}><Text style={{ fontSize: 18 }}>🗑</Text></TouchableOpacity>
+                  )}
+                </View>
+              ))}
+              <Text style={{ fontSize: 11, color: '#999', marginTop: 4 }}>
+                새 사이트는 아래에서 추가하고, 같은 사이트의 주소가 바뀐 경우는 위 '주소 수정'을 쓰세요(데이터 유지).
+              </Text>
+              <TextInput style={[styles.domainInput, isDarkMode && styles.domainInputDark, { marginTop: 6 }]}
+                value={newSiteName} onChangeText={setNewSiteName} placeholder="새 사이트 이름"
+                placeholderTextColor={isDarkMode ? '#666' : '#999'} />
+              <TextInput style={[styles.domainInput, isDarkMode && styles.domainInputDark, { marginTop: 6 }]}
+                value={newSiteUrl} onChangeText={setNewSiteUrl} placeholder="https://..."
+                placeholderTextColor={isDarkMode ? '#666' : '#999'} autoCapitalize="none" autoCorrect={false} />
+              <View style={{ flexDirection: 'row', gap: 6, marginTop: 6 }}>
+                {(['inertia', 'ntk'] as const).map(pk => (
+                  <TouchableOpacity key={pk}
+                    style={[styles.sortBtn, newSiteParser === pk && styles.sortBtnActive, isDarkMode && newSiteParser !== pk && styles.btnDarkGrey]}
+                    onPress={() => setNewSiteParser(pk)}>
+                    <Text style={[styles.sortBtnText, newSiteParser === pk && styles.sortBtnTextActive, isDarkMode && newSiteParser !== pk && styles.textDark]}>
+                      {pk === 'inertia' ? 'Inertia형(북코)' : '기본형(NTK)'}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <TouchableOpacity style={[styles.clearCacheBtnAction, { backgroundColor: '#34C759', marginTop: 8 }]} onPress={addSite}>
+                <Text style={styles.clearCacheBtnText}>+ 사이트 추가</Text>
+              </TouchableOpacity>
+            </View>
+
             <View style={[styles.settingItemVertical, { borderTopWidth: 1, borderTopColor: isDarkMode ? '#2c2c2c' : '#eee', paddingTop: 16 }]}>
               <Text style={[styles.settingLabel, isDarkMode && styles.textDark]}>읽음 기록 초기화</Text>
               <TouchableOpacity style={[styles.clearCacheBtnAction, { backgroundColor: '#FF3B30' }]} onPress={async () => {
                 try {
-                  await AsyncStorage.removeItem('novelReadEpisodes')
-                  await AsyncStorage.removeItem('novelReadHistory')
+                  await AsyncStorage.removeItem(sk('novelReadEpisodes'))
+                  await AsyncStorage.removeItem(sk('novelReadHistory'))
                   setReadEpisodes({})
                   setReadHistory({})
                   Alert.alert('완료', '읽음 기록이 초기화되었습니다.')
@@ -1863,6 +2217,7 @@ export default function App() {
                 <Text style={styles.settingsSaveText}>저장 및 적용</Text>
               </TouchableOpacity>
             </View>
+          </ScrollView>
           </View>
         </View>
       </Modal>
@@ -1929,7 +2284,7 @@ export default function App() {
                 >
                   <Text style={styles.navButtonText}>🔄 다시 시도</Text>
                 </TouchableOpacity>
-                {selectedEpisode && selectedEpisode.href ? (
+                {selectedEpisode && selectedEpisode.href && !isInertia ? (
                   <TouchableOpacity
                     style={[styles.navButton, { marginBottom: 10, backgroundColor: '#FF9500' }]}
                     onPress={() => {
@@ -2181,7 +2536,7 @@ export default function App() {
                   style={{ width: 40, height: 40, justifyContent: 'center', alignItems: 'center' }} 
                   onPress={() => {
                     if (!selectedNovel) return;
-                    setWebViewReaderUrl(`${baseDomain}/novel/${selectedNovel.id}`);
+                    setWebViewReaderUrl(isInertia ? `${baseDomain}/${encodeURIComponent(selectedNovel.id)}` : `${baseDomain}/novel/${selectedNovel.id}`);
                     setWebViewReaderTitle(selectedNovel.title);
                     setShowWebViewReader(true);
                   }}
@@ -2214,13 +2569,13 @@ export default function App() {
                     const newReadEpisodes = { ...readEpisodes }
                     episodes.forEach(ep => { newReadEpisodes[`${selectedNovel.id}_${ep.id}`] = true })
                     setReadEpisodes(newReadEpisodes)
-                    await AsyncStorage.setItem('novelReadEpisodes', JSON.stringify(newReadEpisodes))
+                    await AsyncStorage.setItem(sk('novelReadEpisodes'), JSON.stringify(newReadEpisodes))
                     const lastEp = [...episodes].sort((a, b) => parseInt(b.num) - parseInt(a.num))[0]
                     if (lastEp) {
                       const entry: any = { ...lastEp, readAt: Date.now(), novelTitle: selectedNovel.title, novelInfo: selectedNovel }
                       const newHistory = { ...readHistory, [selectedNovel.id]: entry }
                       setReadHistory(newHistory)
-                      await AsyncStorage.setItem('novelReadHistory', JSON.stringify(newHistory))
+                      await AsyncStorage.setItem(sk('novelReadHistory'), JSON.stringify(newHistory))
                     }
                   }}>
                     <Text style={[styles.epMenuItemText, isDarkMode && styles.textDark]}>✓ 모두 읽음 처리</Text>
@@ -2231,11 +2586,11 @@ export default function App() {
                     const newReadEpisodes = { ...readEpisodes }
                     episodes.forEach(ep => { delete newReadEpisodes[`${selectedNovel.id}_${ep.id}`] })
                     setReadEpisodes(newReadEpisodes)
-                    await AsyncStorage.setItem('novelReadEpisodes', JSON.stringify(newReadEpisodes))
+                    await AsyncStorage.setItem(sk('novelReadEpisodes'), JSON.stringify(newReadEpisodes))
                     const newHistory = { ...readHistory }
                     delete newHistory[selectedNovel.id]
                     setReadHistory(newHistory)
-                    await AsyncStorage.setItem('novelReadHistory', JSON.stringify(newHistory))
+                    await AsyncStorage.setItem(sk('novelReadHistory'), JSON.stringify(newHistory))
                   }}>
                     <Text style={[styles.epMenuItemText, { color: '#FF3B30' }]}>✕ 모두 안읽음 처리</Text>
                   </TouchableOpacity>
@@ -2261,6 +2616,15 @@ export default function App() {
                       </TouchableOpacity>
                     </>
                   )}
+                  {sites.filter(x => x.id !== activeSiteId).map(x => (
+                    <View key={x.id}>
+                      <View style={[styles.epMenuDivider, isDarkMode && styles.borderDark]} />
+                      <TouchableOpacity style={styles.epMenuItem}
+                        onPress={() => switchSite(x.id, { searchTitle: selectedNovel.title })}>
+                        <Text style={[styles.epMenuItemText, isDarkMode && styles.textDark]}>🔁 {x.name}에서 찾기</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ))}
                 </View>
               </TouchableOpacity>
             </Modal>
@@ -2272,7 +2636,7 @@ export default function App() {
                     <Text style={{ fontSize: 32, color: '#ccc' }}>📖</Text>
                     {selectedNovel.thumbnailUrl && (
                       <Image
-                        source={{ uri: selectedNovel.thumbnailUrl, headers: { Referer: baseDomain } }}
+                        source={{ uri: toAbsUrl(selectedNovel.thumbnailUrl, baseDomain), headers: { Referer: baseDomain } }}
                         style={StyleSheet.absoluteFillObject}
                         resizeMode="cover"
                         onError={() => {}}
@@ -2287,7 +2651,7 @@ export default function App() {
                           {selectedNovel.author}
                         </Text>
                       ) : selectedNovel.author}
-                      {' · '}{selectedNovel.genre}
+                      {selectedNovel.author && selectedNovel.genre ? ' · ' : ''}{selectedNovel.genre}
                     </Text>
                   </View>
                 </View>
@@ -2414,7 +2778,7 @@ export default function App() {
                     { text: '취소', style: 'cancel' },
                     { text: '삭제', style: 'destructive', onPress: async () => {
                       setReadHistory({})
-                      await AsyncStorage.setItem('novelReadHistory', JSON.stringify({}))
+                      await AsyncStorage.setItem(sk('novelReadHistory'), JSON.stringify({}))
                     }}
                   ])
                 }}>
@@ -2426,6 +2790,22 @@ export default function App() {
               </TouchableOpacity>
             </View>
           </View>
+
+          {sites.length > 1 && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false}
+              style={{ flexGrow: 0, marginBottom: 8 }}
+              contentContainerStyle={{ paddingHorizontal: 16, gap: 6 }}>
+              {sites.map(x => (
+                <TouchableOpacity key={x.id}
+                  style={[styles.sortBtn, x.id === activeSiteId && styles.sortBtnActive, isDarkMode && x.id !== activeSiteId && styles.btnDarkGrey]}
+                  onPress={() => switchSite(x.id)}>
+                  <Text style={[styles.sortBtnText, x.id === activeSiteId && styles.sortBtnTextActive, isDarkMode && x.id !== activeSiteId && styles.textDark]}>
+                    {x.name}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          )}
 
           {isAuthorSearchMode && (
             <View style={[styles.authorSearchBanner, isDarkMode && styles.authorSearchBannerDark]}>
@@ -2452,6 +2832,7 @@ export default function App() {
               { label: '다운로드', value: 'downloads' },
               { label: '연재', value: 'ongoing-or-hiatus' },
               { label: '완결', value: 'completed' },
+              ...(isInertia ? [{ label: '전체', value: 'all' }] : []),
             ].map(tab => (
               <TouchableOpacity
                 key={tab.value}
@@ -2483,7 +2864,29 @@ export default function App() {
             </View>
           )}
 
-          {novelStatus !== 'favorites' && novelStatus !== 'history' && novelStatus !== 'downloads' && (
+          {isInertia && novelStatus !== 'favorites' && novelStatus !== 'history' && novelStatus !== 'downloads' && (
+            <View style={[styles.sortBarRow, isDarkMode && styles.sortBarRowDark]}>
+              {[
+                { label: '최신순(내림차순)', value: 'desc' },
+                { label: '오래된순(오름차순)', value: 'asc' },
+              ].map(x => {
+                const active = (novelSort === 'asc' ? 'asc' : 'desc') === x.value
+                return (
+                  <TouchableOpacity
+                    key={x.value}
+                    style={[styles.sortBtn, active && styles.sortBtnActive, isDarkMode && !active && styles.btnDarkGrey]}
+                    onPress={() => switchSort(x.value)}
+                  >
+                    <Text style={[styles.sortBtnText, active && styles.sortBtnTextActive, isDarkMode && !active && styles.textDark]}>
+                      {x.label}
+                    </Text>
+                  </TouchableOpacity>
+                )
+              })}
+            </View>
+          )}
+
+          {!isInertia && novelStatus !== 'favorites' && novelStatus !== 'history' && novelStatus !== 'downloads' && (
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -2548,7 +2951,7 @@ export default function App() {
           {totalActiveFilterCount > 0 && (
             <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.selectedGenreRow}>
               {Object.entries(genreStates).map(([value, state]) => {
-                const label = FILTER_DATA.genres.find(g => g.value === value)?.label
+                const label = (isInertia ? INERTIA_GENRES : FILTER_DATA.genres).find(g => g.value === value)?.label ?? value
                 return (
                   <TouchableOpacity key={`g-${value}`} style={[styles.selectedGenreTag, state === 'exclude' && styles.selectedGenreTagExclude]} onPress={() => removeSingleFilter('genres', value)}>
                     <Text style={styles.selectedGenreTagText}>{state === 'include' ? '✓ ' : '✕ '}{label} ×</Text>
@@ -2556,7 +2959,7 @@ export default function App() {
                 )
               })}
               {Object.entries(platformStates).map(([value, state]) => {
-                const label = FILTER_DATA.platforms.find(p => p.value === value)?.label
+                const label = FILTER_DATA.platforms.find(p => p.value === value)?.label ?? value
                 return (
                   <TouchableOpacity key={`p-${value}`} style={[styles.selectedGenreTag, { backgroundColor: '#34C759' }, state === 'exclude' && styles.selectedGenreTagExclude]} onPress={() => removeSingleFilter('platforms', value)}>
                     <Text style={styles.selectedGenreTagText}>{state === 'include' ? '✓ ' : '✕ '}{label} ×</Text>
@@ -2564,7 +2967,7 @@ export default function App() {
                 )
               })}
               {Object.entries(tagStates).map(([value, state]) => {
-                const label = FILTER_DATA.tags.find(t => t.value === value)?.label
+                const label = FILTER_DATA.tags.find(t => t.value === value)?.label ?? value
                 return (
                   <TouchableOpacity key={`t-${value}`} style={[styles.selectedGenreTag, { backgroundColor: '#5856D6' }, state === 'exclude' && styles.selectedGenreTagExclude]} onPress={() => removeSingleFilter('tags', value)}>
                     <Text style={styles.selectedGenreTagText}>{state === 'include' ? '✓ ' : '✕ '}{label} ×</Text>
@@ -2631,7 +3034,7 @@ export default function App() {
                       <Text style={{ fontSize: 28, color: '#999' }}>📖</Text>
                       {item.thumbnailUrl && (
                         <Image
-                          source={{ uri: item.thumbnailUrl, headers: { Referer: baseDomain } }}
+                          source={{ uri: toAbsUrl(item.thumbnailUrl, baseDomain), headers: { Referer: baseDomain } }}
                           style={StyleSheet.absoluteFillObject}
                           resizeMode="cover"
                           onError={() => {}}
@@ -2673,7 +3076,7 @@ export default function App() {
                         </Text>
                       ) : (
                         <Text style={[styles.novelAuthor, isDarkMode && styles.textDarkGrey]}>
-                          {item.author}{item.genre ? ` · ${item.genre}` : ''}{item.episodeCount ? ` · ${item.episodeCount}화` : ''}
+                          {[item.author, item.genre, item.episodeCount ? `${item.episodeCount}화` : '', item.updatedAt ? `${item.updatedAt} 업데이트` : ''].filter(Boolean).join(' · ')}
                         </Text>
                       )}
                       {item.platform ? <Text style={styles.platformTag}>{item.platform}</Text> : null}
@@ -2702,7 +3105,7 @@ export default function App() {
                       const newHistory = { ...readHistory }
                       delete newHistory[item.id]
                       setReadHistory(newHistory)
-                      await AsyncStorage.setItem('novelReadHistory', JSON.stringify(newHistory))
+                      await AsyncStorage.setItem(sk('novelReadHistory'), JSON.stringify(newHistory))
                     }}>
                       <Text style={{ fontSize: 18, color: '#FF3B30' }}>🗑</Text>
                     </TouchableOpacity>
