@@ -185,7 +185,7 @@ const makeFetchBodyInertiaJS = (href: string) => `(function() {
     });
 })(); true;`
 
-const makeFetchNovelInfoInertiaJS = (slug: string) => `(function() {
+const makeFetchNovelInfoInertiaJS = (slug: string, errorType: string = 'error') => `(function() {
   fetch('/' + encodeURIComponent(${JSON.stringify(slug)}), { headers: { 'Accept': 'text/html' } })
     .then(function(r) { return r.text(); })
     .then(function(html) {
@@ -205,7 +205,7 @@ const makeFetchNovelInfoInertiaJS = (slug: string) => `(function() {
         }
       }));
     })
-    .catch(function(e) { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: String(e.message || e) })); });
+    .catch(function(e) { window.ReactNativeWebView.postMessage(JSON.stringify({ type: '${errorType}', id: ${JSON.stringify(slug)}, message: String(e.message || e) })); });
 })(); true;`
 
 const FILTER_DATA = {
@@ -249,6 +249,36 @@ const FILTER_DATA = {
     { label: '버튜버', value: '버튜버' }, { label: '이종족', value: '이종족' }
   ]
 }
+
+const THUMB_HELPER = `
+function pickThumb(root) {
+  if (!root) return '';
+  function srcOf(i) {
+    var s = i.getAttribute('src') || i.getAttribute('data-src') || i.getAttribute('data-lazy-src') || '';
+    if (!s || s.indexOf('data:') === 0) {
+      var ss = i.getAttribute('srcset') || i.getAttribute('data-srcset') || '';
+      if (ss) s = ss.split(',')[0].trim().split(' ')[0];
+    }
+    return s || '';
+  }
+  var imgs = Array.from(root.querySelectorAll('img'));
+  var best = imgs.find(function(i) {
+    var s = srcOf(i);
+    return s.indexOf('board_uploads') !== -1 || s.indexOf('/storage/') !== -1 || s.indexOf('_thumb') !== -1 || s.indexOf('/thumbs/') !== -1;
+  }) || imgs.find(function(i) {
+    var s = srcOf(i);
+    return s && s.indexOf('data:') !== 0 && !/\\.svg(\\?|$)/i.test(s);
+  });
+  if (!best) return '';
+  var s = srcOf(best);
+  if (!s || s.indexOf('data:') === 0) return '';
+  if (s.indexOf('//') === 0) return 'https:' + s;
+  if (s.indexOf('http') !== 0) {
+    try { return new URL(s, location.origin).href; } catch (e) { return s; }
+  }
+  return s;
+}
+`
 
 const INJECTED_BEFORE_CONTENT = `(function() { window.__novelExtractorPassive = true; })(); true;`
 
@@ -335,6 +365,7 @@ const makeFetchNovelsJS = (
   const url = `/${statusPath}?status=${status}${filterParams}${searchParam}${sortParam}&page=${page}`
   
   return `(function() {
+    ${THUMB_HELPER}
     fetch('${url}', { headers: { 'Accept': 'text/html' } })
       .then(r => r.text())
       .then(html => {
@@ -364,7 +395,7 @@ const makeFetchNovelsJS = (
             status: isDone ? 'completed' : '${status}',
             episodeCount: epCount,
             genre: li.querySelector('.nv-genre')?.innerText.trim() || '',
-            thumbnailUrl: li.querySelector('img')?.src || '',
+            thumbnailUrl: pickThumb(li),
             platform: platform,
             paid: paidType
           };
@@ -386,6 +417,7 @@ const makeFetchNovelsJS = (
 }
 
 const makeFetchEpisodesJS = (novelId: string) => `(function() {
+  ${THUMB_HELPER}
   function parseItem(li) {
     var epNum = li.getAttribute('data-ep') || '';
     var epId = li.getAttribute('data-episode-id') || '';
@@ -413,7 +445,7 @@ const makeFetchEpisodesJS = (novelId: string) => `(function() {
       var doc = parser.parseFromString(html, 'text/html');
       var info = {
         description: doc.querySelector('.nd-desc')?.innerText.trim() || '줄거리 정보가 없습니다.',
-        thumbnail: doc.querySelector('.nd-summary img, .hero-v2-cover img')?.src || '',
+        thumbnail: pickThumb(doc.querySelector('.nd-summary, .hero-v2-cover')),
         tags: Array.from(doc.querySelectorAll('.hero-v2-tag')).map(a => a.innerText.trim()).join(' ')
       };
       var items = Array.from(doc.querySelectorAll('ul.novel-eps li.novel-ep-row[data-episode-id]')).map(parseItem);
@@ -472,7 +504,8 @@ const makeFetchOlderEpisodesJS = (novelId: string, cursor: string) => `(function
     });
 })(); true;`
 
-const makeFetchNovelInfoJS = (novelId: string) => `(function() {
+const makeFetchNovelInfoJS = (novelId: string, errorType: string = 'error') => `(function() {
+  ${THUMB_HELPER}
   fetch('/novel/${novelId}')
     .then(r => r.text())
     .then(html => {
@@ -496,14 +529,14 @@ const makeFetchNovelInfoJS = (novelId: string) => `(function() {
           genre: doc.querySelector('.nd-genre, .hero-v2-genre')?.innerText.trim() || '',
           status: isDone ? 'completed' : '',
           episodeCount: doc.querySelectorAll('ul.novel-eps li[data-ep]').length,
-          thumbnailUrl: doc.querySelector('.nd-summary img, .hero-v2-cover img')?.src || '',
+          thumbnailUrl: pickThumb(doc.querySelector('.nd-summary, .hero-v2-cover')),
           platform: '',
           paid: paidType
         }
       }));
     })
     .catch(e => {
-      window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message }));
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: '${errorType}', id: '${novelId}', message: e.message }));
     });
 })(); true;`
 
@@ -512,6 +545,7 @@ const makeFetchAuthorSearchJS = (author: string, page: number) => {
   const fallbackUrl = `/search?q=${encodeURIComponent(author)}&kind=novel&page=${page}`
   const authorLiteral = JSON.stringify(author)
   return `(function() {
+    ${THUMB_HELPER}
     var parser = new DOMParser();
     function parseList(doc, exactFlag) {
       return Array.from(doc.querySelectorAll('a.card[href^="/novel/"]')).map(function(a) {
@@ -543,7 +577,7 @@ const makeFetchAuthorSearchJS = (author: string, page: number) => {
           status: isDone ? 'completed' : '',
           episodeCount: epCount,
           genre: genre,
-          thumbnailUrl: img ? (img.getAttribute('src') || '') : '',
+          thumbnailUrl: pickThumb(a),
           platform: '',
           paid: paidType
         };
@@ -621,6 +655,60 @@ const splitTextForRender = (text: string): string[] => {
   return chunks
 }
 
+// 네이티브 Image가 TLS 오류 등으로 실패한 호스트는 기억해 두고, 이후엔 바로 WebView 렌더링으로 처리
+const nativeFailedHosts = new Set<string>()
+const hostOf = (u: string) => { const m = /^https?:\/\/([^\/?#]+)/i.exec(u || ''); return m ? m[1] : '' }
+
+// 브라우저 엔진으로 <img>를 직접 그린다. (CORS 무관, 앱 Image의 TLS/헤더/쿠키 문제 우회)
+const WebThumb = ({ uri, baseDomain, ua, style }: { uri: string; baseDomain: string; ua: string; style: any }) => {
+  const safe = uri.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+  const html = `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;padding:0;height:100%;background:transparent;overflow:hidden}img{width:100%;height:100%;object-fit:cover;object-position:top;display:block}</style></head><body><img src="${safe}" onerror="window.ReactNativeWebView.postMessage('img-error')"></body></html>`
+  return (
+    <View style={style} pointerEvents="none">
+      <WebView
+        originWhitelist={['*']}
+        source={{ html, baseUrl: baseDomain + '/' }}
+        style={{ flex: 1, backgroundColor: 'transparent' }}
+        containerStyle={{ backgroundColor: 'transparent' }}
+        scrollEnabled={false}
+        userAgent={ua}
+        sharedCookiesEnabled={true}
+        thirdPartyCookiesEnabled={true}
+        onMessage={e => { if (e.nativeEvent.data === 'img-error') console.log('WebThumb 실패:', uri) }}
+        onError={e => console.log('WebThumb 웹뷰 오류:', uri, e.nativeEvent?.description)}
+        onHttpError={e => console.log('WebThumb HTTP 오류:', uri, e.nativeEvent?.statusCode)}
+      />
+    </View>
+  )
+}
+
+const Thumb = ({ uri, baseDomain, ua, style }: { uri: string; baseDomain: string; ua: string; style: any }) => {
+  const [nativeFailed, setNativeFailed] = useState(nativeFailedHosts.has(hostOf(uri)))
+  useEffect(() => { setNativeFailed(nativeFailedHosts.has(hostOf(uri))) }, [uri])
+  if (!uri) return null
+  if (nativeFailed) return <WebThumb uri={uri} baseDomain={baseDomain} ua={ua} style={style} />
+  return (
+    <Image
+      source={{
+        uri,
+        headers: {
+          Referer: baseDomain + '/',
+          'User-Agent': ua,
+          Accept: 'image/avif,image/webp,image/*,*/*;q=0.8',
+        },
+      }}
+      style={style}
+      resizeMode="cover"
+      onError={e => {
+        const err = String((e.nativeEvent as any)?.error || '')
+        console.log('썸네일 실패(네이티브→웹뷰로 전환):', uri, err)
+        nativeFailedHosts.add(hostOf(uri))
+        setNativeFailed(true)
+      }}
+    />
+  )
+}
+
 export default function App() {
   const webviewRef = useRef<WebView>(null)
   const readerWebviewRef = useRef<WebView>(null)
@@ -678,6 +766,13 @@ export default function App() {
   const [favorites, setFavorites] = useState<Novel[]>([])
   const fetchedRef = useRef(false)
   const [clearCacheKey, setClearCacheKey] = useState(0)
+  const favRefreshQueueRef = useRef<string[]>([])
+  const favRefreshCurrentRef = useRef<string | null>(null)
+  const favRefreshTimerRef = useRef<any>(null)
+  const favRefreshDoneRef = useRef(0)
+  const favRefreshTotalRef = useRef(0)
+  const autoFavRefreshedRef = useRef(false)
+  const [favRefreshProgress, setFavRefreshProgress] = useState<{ done: number, total: number } | null>(null)
   const readerUrlRef = useRef<string>('')
   const [showReaderUI, setShowReaderUI] = useState(true)
   const [contentHeight, setContentHeight] = useState(0)
@@ -719,6 +814,61 @@ export default function App() {
   const [isAutoLoadingAllEpisodes, setIsAutoLoadingAllEpisodes] = useState(false)
   const AUTO_LOAD_ALL_THRESHOLD = 500
   
+  // 서재(즐겨찾기) 작품 정보를 순차적으로 다시 받아 썸네일 주소를 최신으로 갱신
+  const finishFavRefresh = () => {
+    if (favRefreshTimerRef.current) clearTimeout(favRefreshTimerRef.current)
+    favRefreshTimerRef.current = null
+    favRefreshCurrentRef.current = null
+    favRefreshQueueRef.current = []
+    setFavRefreshProgress(null)
+  }
+
+  const processFavRefreshQueue = () => {
+    if (favRefreshTimerRef.current) clearTimeout(favRefreshTimerRef.current)
+    favRefreshTimerRef.current = null
+    // 리더/다운로드가 웹뷰를 쓰는 중이면 잠시 후 다시 시도
+    if (readerUrlRef.current) {
+      favRefreshTimerRef.current = setTimeout(processFavRefreshQueue, 1500)
+      return
+    }
+    const next = favRefreshQueueRef.current.shift()
+    if (!next) { finishFavRefresh(); return }
+    favRefreshCurrentRef.current = next
+    webviewRef.current?.injectJavaScript(
+      isInertia ? makeFetchNovelInfoInertiaJS(next, 'novelInfoError') : makeFetchNovelInfoJS(next, 'novelInfoError')
+    )
+    // 응답이 없으면 10초 뒤 건너뜀
+    favRefreshTimerRef.current = setTimeout(advanceFavRefresh, 10000)
+  }
+
+  const advanceFavRefresh = () => {
+    if (favRefreshTimerRef.current) clearTimeout(favRefreshTimerRef.current)
+    favRefreshTimerRef.current = null
+    favRefreshCurrentRef.current = null
+    favRefreshDoneRef.current += 1
+    setFavRefreshProgress({ done: favRefreshDoneRef.current, total: favRefreshTotalRef.current })
+    favRefreshTimerRef.current = setTimeout(processFavRefreshQueue, 250)
+  }
+
+  const startFavoritesRefresh = () => {
+    if (favRefreshCurrentRef.current || favRefreshQueueRef.current.length > 0) return
+    if (favorites.length === 0) return
+    favRefreshQueueRef.current = favorites.map(f => f.id)
+    favRefreshTotalRef.current = favorites.length
+    favRefreshDoneRef.current = 0
+    setFavRefreshProgress({ done: 0, total: favorites.length })
+    processFavRefreshQueue()
+  }
+
+  // 사이트별로, 서재 화면이 처음 보일 때 한 번 자동 갱신
+  useEffect(() => {
+    if (autoFavRefreshedRef.current) return
+    if (step === 'list' && novelStatus === 'favorites' && favorites.length > 0) {
+      autoFavRefreshedRef.current = true
+      setTimeout(() => startFavoritesRefresh(), 1500)
+    }
+  }, [step, novelStatus, favorites.length])
+
   const authPanelAnim = useRef(new Animated.Value(height)).current
   const [webViewCustomUA] = useState(
     "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Mobile/15E148 Safari/604.1"
@@ -758,7 +908,7 @@ export default function App() {
       return
     }
     if (novelStatus === 'favorites' || novelStatus === 'history' || novelStatus === 'downloads') {
-      if (novelStatus === 'favorites') refreshUnreadCounts()
+      if (novelStatus === 'favorites') { refreshUnreadCounts(); startFavoritesRefresh() }
       setIsRefreshing(false)
       return
     }
@@ -1161,6 +1311,8 @@ export default function App() {
   }
 
   const resetSession = () => {
+    finishFavRefresh()
+    autoFavRefreshedRef.current = false
     isBatchActiveRef.current = false
     downloadQueueRef.current = []
     downloadOnlyEpisodeRef.current = null
@@ -1415,6 +1567,26 @@ export default function App() {
           }
         }
       } else if (msg.type === 'novelInfo') {
+        if (favRefreshCurrentRef.current && favRefreshCurrentRef.current === msg.data.id) {
+          const newThumb: string = msg.data.thumbnailUrl || ''
+          if (newThumb) {
+            setFavorites(prev => {
+              let changed = false
+              const updated = prev.map(f => {
+                if (f.id === msg.data.id && f.thumbnailUrl !== newThumb) {
+                  changed = true
+                  return { ...f, thumbnailUrl: newThumb }
+                }
+                return f
+              })
+              if (!changed) return prev
+              AsyncStorage.setItem(sk('novelFavorites'), JSON.stringify(updated)).catch(e => console.log(e))
+              return updated
+            })
+          }
+          advanceFavRefresh()
+          return
+        }
         if (pendingFavoriteRef.current && pendingFavoriteRef.current.id === msg.data.id) {
           const pending = pendingFavoriteRef.current
           pendingFavoriteRef.current = null
@@ -1429,6 +1601,8 @@ export default function App() {
             return updated
           })
         }
+      } else if (msg.type === 'novelInfoError') {
+        if (favRefreshCurrentRef.current && favRefreshCurrentRef.current === msg.id) advanceFavRefresh()
       } else if (msg.type === 'error') {
         pendingFavoriteRef.current = null
         setIsMoreLoading(false)
@@ -2634,14 +2808,14 @@ export default function App() {
                 <View style={{ flexDirection: 'row', gap: 14, marginBottom: 12 }}>
                   <View style={[styles.detailThumbnailContainer, isDarkMode && styles.detailThumbnailContainerDark]}>
                     <Text style={{ fontSize: 32, color: '#ccc' }}>📖</Text>
-                    {selectedNovel.thumbnailUrl && (
-                      <Image
-                        source={{ uri: toAbsUrl(selectedNovel.thumbnailUrl, baseDomain), headers: { Referer: baseDomain } }}
-                        style={StyleSheet.absoluteFillObject}
-                        resizeMode="cover"
-                        onError={() => {}}
+                    {selectedNovel.thumbnailUrl ? (
+                      <Thumb
+                        uri={toAbsUrl(selectedNovel.thumbnailUrl, baseDomain)}
+                        baseDomain={baseDomain}
+                        ua={webViewCustomUA}
+                        style={StyleSheet.absoluteFill}
                       />
-                    )}
+                    ) : null}
                   </View>
                   <View style={{ flex: 1, justifyContent: 'center' }}>
                     <Text style={[styles.title, isDarkMode && styles.textDark, { marginBottom: 6 }]}>{selectedNovel.title}</Text>
@@ -2768,7 +2942,7 @@ export default function App() {
                 <Text style={{ fontSize: 16 }}>{viewMode === 'list' ? '▦' : '☰'}</Text>
               </TouchableOpacity>
               {novelStatus === 'favorites' && (
-                <TouchableOpacity style={[styles.settingsToggleBtn, isDarkMode && styles.btnDarkGrey]} onPress={refreshUnreadCounts}>
+                <TouchableOpacity style={[styles.settingsToggleBtn, isDarkMode && styles.btnDarkGrey]} onPress={() => { refreshUnreadCounts(); startFavoritesRefresh() }}>
                   <Text style={{ fontSize: 16 }}>🔄</Text>
                 </TouchableOpacity>
               )}
@@ -2862,6 +3036,12 @@ export default function App() {
                 </TouchableOpacity>
               ))}
             </View>
+          )}
+
+          {novelStatus === 'favorites' && favRefreshProgress && (
+            <Text style={{ fontSize: 12, color: '#007AFF', paddingHorizontal: 16, paddingBottom: 6 }}>
+              🔄 서재 정보 갱신 중 {favRefreshProgress.done}/{favRefreshProgress.total}
+            </Text>
           )}
 
           {isInertia && novelStatus !== 'favorites' && novelStatus !== 'history' && novelStatus !== 'downloads' && (
@@ -3032,14 +3212,14 @@ export default function App() {
                   >
                     <View style={[styles.thumbImageContainer, isDarkMode && styles.thumbImageContainerDark]}>
                       <Text style={{ fontSize: 28, color: '#999' }}>📖</Text>
-                      {item.thumbnailUrl && (
-                        <Image
-                          source={{ uri: toAbsUrl(item.thumbnailUrl, baseDomain), headers: { Referer: baseDomain } }}
-                          style={StyleSheet.absoluteFillObject}
-                          resizeMode="cover"
-                          onError={() => {}}
+                      {item.thumbnailUrl ? (
+                        <Thumb
+                          uri={toAbsUrl(item.thumbnailUrl, baseDomain)}
+                          baseDomain={baseDomain}
+                          ua={webViewCustomUA}
+                          style={StyleSheet.absoluteFill}
                         />
-                      )}
+                      ) : null}
                     </View>
                     {unread > 0 && (
                       <View style={styles.thumbUnreadBadge}>
@@ -3135,7 +3315,7 @@ export default function App() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#fff' },
   webview: { flex: 1 },
-  webviewVisible: { ...StyleSheet.absoluteFillObject, zIndex: 999, backgroundColor: '#fff' },
+  webviewVisible: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 999, backgroundColor: '#fff' },
   webviewHidden: { width: 0, height: 0, position: 'absolute', opacity: 0 },
   readerWebViewStage: { top: 0, bottom: 0, height: height, borderTopLeftRadius: 0, borderTopRightRadius: 0, opacity: 0.01, zIndex: 0 },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
