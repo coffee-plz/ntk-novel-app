@@ -98,40 +98,16 @@ var el = new DOMParser().parseFromString(html, 'text/html').querySelector('scrip
 if (!el) throw new Error('data-page 없음');
 return JSON.parse(el.textContent);
 }
-function getProps(n) {
-var url = base + '?page=' + n;
-return fetch(url, { headers: { 'Accept': 'text/html' } })
-.then(function(r) { return r.text(); })
-.then(function(html) {
-var pg = getPageObj(html);
-if (pg.props && pg.props.comic && pg.props.episodes) return pg.props;
-return fetch(url, { headers: {
-'Accept': 'text/html, application/xhtml+xml',
-'X-Requested-With': 'XMLHttpRequest',
-'X-Inertia': 'true',
-'X-Inertia-Version': pg.version || '',
-'X-Inertia-Partial-Component': pg.component || '',
-'X-Inertia-Partial-Data': 'comic,episodes'
-} }).then(function(r) { return r.json(); }).then(function(j) {
-var props = Object.assign({}, pg.props || {}, j.props || {});
-if (!props.comic || !props.episodes) {
-throw new Error('comic/episodes 없음 propsKeys=' + Object.keys(props).join(','));
-}
-return props;
-});
-});
-}
-function listOf(ep) { return Array.isArray(ep) ? ep : (ep.data || []); }
 function mapEp(e, idx, arr) {
 var isArr = Array.isArray(e);
 var id = isArr ? e[0] : e.id;
 var title = (isArr ? e[1] : e.title) || '';
-var slug = isArr ? e[2] : (e.slug || e.uuid || e.id);
+var epSlug = isArr ? e[2] : (e.slug || e.uuid || e.id);
 var date = (isArr ? e[3] : e.published_at) || '';
 var num = (!isArr && e.sort != null) ? e.sort : (arr.length - idx);
 return {
 id: String(id),
-href: base + '/' + slug,
+href: base + '/' + epSlug,
 num: String(num),
 title: title.replace(/^\\s*\\d+\\s*화\\s*/, '') || title,
 date: String(date).slice(0, 10),
@@ -139,28 +115,38 @@ paid: 'free',
 platform: ''
 };
 }
-getProps(1).then(function(p1) {
-var c = p1.comic, ep = p1.episodes;
-var rest = [];
-var lastPage = ep.last_page || (ep.meta && ep.meta.last_page) || 1;
-for (var i = 2; i <= lastPage; i++) rest.push(getProps(i));
-return Promise.all(rest).then(function(pages) {
-var all = listOf(ep).slice();
-pages.forEach(function(p) { all = all.concat(listOf(p.episodes)); });
-if (all[0] && !Array.isArray(all[0]) && all[0].sort != null) all.sort(function(a, b) { return b.sort - a.sort; });
-if (all[0] && !Array.isArray(all[0]) && !all[0].slug) {
-window.ReactNativeWebView.postMessage(JSON.stringify({
-type: 'debug',
-html: '[inertia-episodes] slug 없음 - 첫 회차 원본\\n' + JSON.stringify(all[0], null, 2) + '\\n\\ncomic keys=' + Object.keys(c).join(',')
-}));
+fetch(base, { headers: { 'Accept': 'text/html' } })
+.then(function(r) {
+if (!r.ok) throw new Error('작품 페이지 요청 실패: HTTP ' + r.status);
+return r.text();
+})
+.then(function(html) {
+var page = getPageObj(html);
+var comic = page.props && page.props.comic;
+if (!comic) throw new Error('작품 정보(comic)를 찾을 수 없음');
+return fetch(base, { headers: {
+'Accept': 'text/html, application/xhtml+xml',
+'X-Requested-With': 'XMLHttpRequest',
+'X-Inertia': 'true',
+'X-Inertia-Version': page.version || '',
+'X-Inertia-Partial-Component': 'contents/List',
+'X-Inertia-Partial-Data': 'episodesAll'
+} }).then(function(r) {
+if (!r.ok) throw new Error('전체 회차 요청 실패: HTTP ' + r.status);
+return r.json();
+}).then(function(result) {
+var rows = result && result.props && result.props.episodesAll && result.props.episodesAll.rows;
+if (!Array.isArray(rows)) {
+throw new Error('episodesAll.rows 없음 propsKeys=' + Object.keys((result && result.props) || {}).join(','));
 }
+var all = rows.slice();
 window.ReactNativeWebView.postMessage(JSON.stringify({
 type: 'episodes',
 data: {
 info: {
-description: c.description || '줄거리 정보가 없습니다.',
-thumbnail: c.thumbnail ? '/storage/' + c.thumbnail : '',
-tags: (c.tags || []).filter(function(t) { return t.type === 'keyword'; })
+description: comic.description || '줄거리 정보가 없습니다.',
+thumbnail: comic.thumbnail ? '/storage/' + comic.thumbnail : '',
+tags: (comic.tags || []).filter(function(t) { return t.type === 'keyword'; })
 .map(function(t) { return '#' + ((t.name && t.name.ko) || ''); }).join(' ')
 },
 items: all.map(mapEp),
@@ -169,12 +155,13 @@ cursor: null
 }
 }));
 });
-}).catch(function(e) {
+})
+.catch(function(e) {
 window.ReactNativeWebView.postMessage(JSON.stringify({
 type: 'debug',
-html: '[inertia-episodes] slug=' + ${JSON.stringify(slug)} + '\\n' + String(e && e.message || e)
+html: '[inertia-episodesAll] slug=' + ${JSON.stringify(slug)} + '\\n' + String(e && e.message || e)
 }));
-window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: String(e.message || e) }));
+window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: String(e && e.message || e) }));
 });
 })(); true;`
 const makeFetchBodyInertiaJS = (href: string) => `(function() {
