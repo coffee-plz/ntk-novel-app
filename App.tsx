@@ -100,37 +100,74 @@ const makeFetchNovelsInertiaJS = (
 
 const makeFetchEpisodesInertiaJS = (slug: string) => `(function() {
   var base = '/' + encodeURIComponent(${JSON.stringify(slug)});
-  function getProps(html) {
-    var doc = new DOMParser().parseFromString(html, 'text/html');
-    var el = doc.querySelector('script[data-page]');
+
+  function getPageObj(html) {
+    var el = new DOMParser().parseFromString(html, 'text/html').querySelector('script[data-page]');
     if (!el) throw new Error('data-page 없음');
-    return JSON.parse(el.textContent).props;
+    return JSON.parse(el.textContent);
   }
-  function getPage(n) {
-    return fetch(base + '?page=' + n, { headers: { 'Accept': 'text/html' } })
+
+  // 초기 HTML에 comic/episodes가 없으면 Inertia 부분 재요청(partial reload)으로 가져옴
+  function getProps(n) {
+    var url = base + '?page=' + n;
+    return fetch(url, { headers: { 'Accept': 'text/html' } })
       .then(function(r) { return r.text(); })
-      .then(getProps);
+      .then(function(html) {
+        var pg = getPageObj(html);
+        if (pg.props && pg.props.comic && pg.props.episodes) return pg.props;
+        return fetch(url, { headers: {
+          'Accept': 'text/html, application/xhtml+xml',
+          'X-Requested-With': 'XMLHttpRequest',
+          'X-Inertia': 'true',
+          'X-Inertia-Version': pg.version || '',
+          'X-Inertia-Partial-Component': pg.component || '',
+          'X-Inertia-Partial-Data': 'comic,episodes'
+        } }).then(function(r) { return r.json(); }).then(function(j) {
+          var props = Object.assign({}, pg.props || {}, j.props || {});
+          if (!props.comic || !props.episodes) {
+            throw new Error('comic/episodes 없음 propsKeys=' + Object.keys(props).join(','));
+          }
+          return props;
+        });
+      });
   }
-  function mapEp(e) {
-    var title = e.title || '';
+
+  function listOf(ep) { return Array.isArray(ep) ? ep : (ep.data || []); }
+
+  // 회차가 [id, title, slug, published_at] 배열 형태이거나 객체 형태 둘 다 처리
+  function mapEp(e, idx, arr) {
+    var isArr = Array.isArray(e);
+    var id = isArr ? e[0] : e.id;
+    var title = (isArr ? e[1] : e.title) || '';
+    var slug = isArr ? e[2] : (e.slug || e.uuid || e.id);
+    var date = (isArr ? e[3] : e.published_at) || '';
+    var num = (!isArr && e.sort != null) ? e.sort : (arr.length - idx);
     return {
-      id: String(e.id),
-      href: base + '/' + e.slug,
-      num: String(e.sort),
+      id: String(id),
+      href: base + '/' + slug,
+      num: String(num),
       title: title.replace(/^\\s*\\d+\\s*화\\s*/, '') || title,
-      date: (e.published_at || '').slice(0, 10),
+      date: String(date).slice(0, 10),
       paid: 'free',
       platform: ''
     };
   }
-  getPage(1).then(function(p1) {
+
+  getProps(1).then(function(p1) {
     var c = p1.comic, ep = p1.episodes;
     var rest = [];
-    for (var i = 2; i <= (ep.last_page || 1); i++) rest.push(getPage(i));
+    var lastPage = ep.last_page || (ep.meta && ep.meta.last_page) || 1;
+    for (var i = 2; i <= lastPage; i++) rest.push(getProps(i));
     return Promise.all(rest).then(function(pages) {
-      var all = ep.data.slice();
-      pages.forEach(function(p) { all = all.concat(p.episodes.data); });
-      all.sort(function(a, b) { return b.sort - a.sort; });
+      var all = listOf(ep).slice();
+      pages.forEach(function(p) { all = all.concat(listOf(p.episodes)); });
+      if (all[0] && !Array.isArray(all[0]) && all[0].sort != null) all.sort(function(a, b) { return b.sort - a.sort; });
+      if (all[0] && !Array.isArray(all[0]) && !all[0].slug) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({
+          type: 'debug',
+          html: '[inertia-episodes] slug 없음 - 첫 회차 원본\\n' + JSON.stringify(all[0], null, 2) + '\\n\\ncomic keys=' + Object.keys(c).join(',')
+        }));
+      }
       window.ReactNativeWebView.postMessage(JSON.stringify({
         type: 'episodes',
         data: {
@@ -147,6 +184,10 @@ const makeFetchEpisodesInertiaJS = (slug: string) => `(function() {
       }));
     });
   }).catch(function(e) {
+    window.ReactNativeWebView.postMessage(JSON.stringify({
+      type: 'debug',
+      html: '[inertia-episodes] slug=' + ${JSON.stringify(slug)} + '\\n' + String(e && e.message || e)
+    }));
     window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: String(e.message || e) }));
   });
 })(); true;`
