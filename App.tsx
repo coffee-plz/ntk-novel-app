@@ -321,7 +321,39 @@ function pickThumb(root) {
 }
 `
 
-const INJECTED_BEFORE_CONTENT = `(function() { window.__novelExtractorPassive = true; })(); true;`
+const INJECTED_BEFORE_CONTENT = `
+(function() {
+  try {
+    window.__novelExtractorPassive = true;
+    window.__novelCapturedShadowRoots = window.__novelCapturedShadowRoots || [];
+    var originalAttachShadow = Element.prototype.attachShadow;
+    if (!Element.prototype.__novelAttachShadowPatched) {
+      Element.prototype.attachShadow = function(init) {
+        var root = originalAttachShadow.call(this, init);
+        try {
+          window.__novelCapturedShadowRoots.push({ host: this, root: root, mode: init && init.mode ? init.mode : 'open' });
+        } catch (e) {}
+        return root;
+      };
+      Element.prototype.__novelAttachShadowPatched = true;
+    }
+    // open Shadow Root가 이미 생성된 경우도 수집
+    function collectOpenRoots(node) {
+      if (!node || !node.querySelectorAll) return;
+      var all = node.querySelectorAll('*');
+      for (var i = 0; i < all.length; i++) {
+        try {
+          if (all[i].shadowRoot) {
+            var exists = window.__novelCapturedShadowRoots.some(function(x) { return x.root === all[i].shadowRoot; });
+            if (!exists) window.__novelCapturedShadowRoots.push({ host: all[i], root: all[i].shadowRoot, mode: 'open' });
+          }
+        } catch (e) {}
+      }
+    }
+    collectOpenRoots(document);
+  } catch (e) {}
+})(); true;
+`
 
 const EXTRACT_OPENED_SHADOW_JS = `
 (function() {
@@ -333,9 +365,38 @@ const EXTRACT_OPENED_SHADOW_JS = `
     return (text || '').replace(/\\u00a0/g, ' ').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
   }
   function sendReader(text) {
-    if (sent) return;
+    if (sent || window.__novelReaderSentUrl === location.href) return;
     sent = true;
     clearInterval(timer);
+    if (text && text.trim().length > 100) window.__novelReaderSentUrl = location.href;
+    if (!text || text.trim().length <= 10) {
+      var captured = window.__novelCapturedShadowRoots || [];
+      var rootInfo = captured.map(function(entry, index) {
+        var root = entry && entry.root ? entry.root : entry;
+        var host = entry && entry.host ? entry.host : null;
+        var ps = root && root.querySelectorAll ? root.querySelectorAll('p') : [];
+        return {
+          index: index,
+          mode: entry && entry.mode ? entry.mode : 'unknown',
+          host: host ? (host.tagName + (host.className ? '.' + String(host.className).replace(/\s+/g, '.') : '') + (host.getAttribute('style') ? '[' + host.getAttribute('style') + ']' : '')) : null,
+          paragraphCount: ps.length,
+          textLength: root ? String(root.textContent || '').length : 0
+        };
+      });
+      window.ReactNativeWebView.postMessage(JSON.stringify({
+        type: 'debug',
+        html: JSON.stringify({
+          stage: 'reader-extraction-failed',
+          url: location.href,
+          readyState: document.readyState,
+          bodyTextLength: (document.body && (document.body.innerText || document.body.textContent) || '').length,
+          capturedShadowRootCount: captured.length,
+          roots: rootInfo,
+          checkCount: checkCount,
+          attachShadowPatched: !!Element.prototype.__novelAttachShadowPatched
+        }, null, 2)
+      }));
+    }
     window.ReactNativeWebView.postMessage(JSON.stringify({
       type: 'reader',
       text: text && text.trim().length > 10 ? text.trim() : '본문을 불러오지 못했습니다.'
@@ -352,6 +413,28 @@ const EXTRACT_OPENED_SHADOW_JS = `
       var domText = cleanText(content.innerText || content.textContent);
       if (domText.length > minLength) return sendReader(domText);
     }
+    // 뉴토끼 뷰어는 본문을 closed Shadow DOM 안에 <p> 요소들로 렌더링함
+    var captured = window.__novelCapturedShadowRoots || [];
+    var bestText = '';
+    for (var r = 0; r < captured.length; r++) {
+      var entry = captured[r];
+      var root = entry && entry.root ? entry.root : entry;
+      if (!root || !root.querySelectorAll) continue;
+      var host = entry && entry.host ? entry.host : null;
+      if (host && !(host.matches && host.matches('article.novel-viewer div[style*="--novel-font-size"]'))) {
+        // 호스트 정보가 있으면 소설 뷰어의 폰트 크기 컨테이너를 우선
+        if (!(host.closest && host.closest('article.novel-viewer'))) continue;
+      }
+      var paragraphs = root.querySelectorAll('p');
+      var lines = [];
+      for (var p = 0; p < paragraphs.length; p++) {
+        var line = cleanText(paragraphs[p].innerText || paragraphs[p].textContent || '');
+        if (line) lines.push(line);
+      }
+      var candidate = cleanText(lines.join('\n\n'));
+      if (candidate.length > bestText.length) bestText = candidate;
+    }
+    if (bestText.length > minLength) return sendReader(bestText);
     if (checkCount === 3 && typeof fetchNovelTextViaApi === 'function') {
       fetchNovelTextViaApi()
         .then(function(resText) {
@@ -363,6 +446,77 @@ const EXTRACT_OPENED_SHADOW_JS = `
       sendReader(''); 
     }
   }, 200);
+})();
+true;
+`;
+
+const READER_DIAGNOSTIC_JS = `
+(function() {
+  try {
+    var roots = window.__novelCapturedShadowRoots || [];
+    var host = document.querySelector('article.novel-viewer div[style*="--novel-font-size"]');
+    function cleanText(text) {
+      return (text || '').replace(/\\u00a0/g, ' ').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
+    }
+    var info = [];
+    var bestText = '';
+    roots.forEach(function(entry, index) {
+      var root = entry && entry.root ? entry.root : entry;
+      var h = entry && entry.host ? entry.host : null;
+      var ps = root && root.querySelectorAll ? root.querySelectorAll('p') : [];
+      var lines = [];
+      for (var i = 0; i < ps.length; i++) {
+        var line = cleanText(ps[i].innerText || ps[i].textContent || '');
+        if (line) lines.push(line);
+      }
+      var candidate = cleanText(lines.join('\\n\\n'));
+      if (candidate.length > bestText.length) bestText = candidate;
+      info.push({
+        index: index,
+        mode: entry && entry.mode ? entry.mode : 'unknown',
+        hostTag: h ? h.tagName : null,
+        hostStyle: h && h.getAttribute ? h.getAttribute('style') : null,
+        paragraphCount: ps.length,
+        textLength: root ? String(root.textContent || '').length : 0,
+        extractedTextLength: candidate.length
+      });
+    });
+
+    // navigation-state 이벤트에서 추출 스크립트가 실행되지 않았더라도
+    // load-end 시점에 확보된 closed Shadow Root에서 직접 리더 본문을 전달한다.
+    if (bestText.length > 100 && window.__novelReaderSentUrl !== location.href) {
+      window.__novelReaderSentUrl = location.href;
+      window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: bestText }));
+      return true;
+    }
+
+    // 본문을 찾지 못한 경우에만 진단 창을 띄운다.
+    if (window.__novelReaderSentUrl !== location.href && bestText.length <= 100) {
+      window.ReactNativeWebView.postMessage(JSON.stringify({
+        type: 'debug',
+        html: JSON.stringify({
+          stage: 'load-end-extraction-failed',
+          url: location.href,
+          readyState: document.readyState,
+          bridgeAvailable: !!(window.ReactNativeWebView && window.ReactNativeWebView.postMessage),
+          bodyTextLength: document.body ? String(document.body.innerText || document.body.textContent || '').length : 0,
+          viewerHostFound: !!host,
+          viewerHostHasOpenShadowRoot: !!(host && host.shadowRoot),
+          capturedShadowRootCount: roots.length,
+          extractedTextLength: bestText.length,
+          roots: info,
+          attachShadowPatched: !!Element.prototype.__novelAttachShadowPatched
+        }, null, 2)
+      }));
+    }
+  } catch (e) {
+    try {
+      window.ReactNativeWebView.postMessage(JSON.stringify({
+        type: 'debug',
+        html: JSON.stringify({ stage: 'diagnostic-exception', message: String(e), url: location.href })
+      }));
+    } catch (_) {}
+  }
 })();
 true;
 `;
@@ -1706,7 +1860,7 @@ export default function App() {
       }
     }
 
-    if (!isChallenge && navState.url.includes('/novel/') && navState.url.split('/').length > 5 && !navState.loading) {
+    if (!isChallenge && /\/novel\/[^/?#]+\/[^/?#]+(?:[?#].*)?$/.test(navState.url) && !navState.loading) {
       if (appendEpisodeRef.current) {
         const ep = appendEpisodeRef.current
         const epJson = JSON.stringify(ep)
@@ -1738,6 +1892,24 @@ export default function App() {
                 var text = cleanText(content.innerText || content.textContent || '');
                 if (text.length > 100) return sendAppend(text);
               }
+              var captured = window.__novelCapturedShadowRoots || [];
+              var bestText = '';
+              for (var r = 0; r < captured.length; r++) {
+                var entry = captured[r];
+                var root = entry && entry.root ? entry.root : entry;
+                if (!root || !root.querySelectorAll) continue;
+                var host = entry && entry.host ? entry.host : null;
+                if (host && !(host.closest && host.closest('article.novel-viewer'))) continue;
+                var paragraphs = root.querySelectorAll('p');
+                var lines = [];
+                for (var p = 0; p < paragraphs.length; p++) {
+                  var line = cleanText(paragraphs[p].innerText || paragraphs[p].textContent || '');
+                  if (line) lines.push(line);
+                }
+                var candidate = cleanText(lines.join('\n\n'));
+                if (candidate.length > bestText.length) bestText = candidate;
+              }
+              if (bestText.length > 100) return sendAppend(bestText);
               if (checkCount >= 50) sendAppend('');
             }, 200);
           })();
@@ -2256,7 +2428,16 @@ export default function App() {
           userAgent={webViewCustomUA}
           onNavigationStateChange={onNavigationStateChange}
           onMessage={onMessage}
-          injectedJavaScriptBeforeContentLoaded={undefined}
+          onLoadEnd={() => {
+            const currentUrl = readerUrlRef.current
+            if (currentUrl && /\/novel\/[^/?#]+\/[^/?#]+/.test(currentUrl)) {
+              // loadEnd 시점에도 별도 진단을 보내 추출 스크립트/메시지 브리지 문제를 분리한다.
+              setTimeout(() => {
+                webviewRef.current?.injectJavaScript(READER_DIAGNOSTIC_JS)
+              }, 1200)
+            }
+          }}
+          injectedJavaScriptBeforeContentLoaded={INJECTED_BEFORE_CONTENT}
         />
       </Animated.View>
 
