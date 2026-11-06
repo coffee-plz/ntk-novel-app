@@ -9,7 +9,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import Slider from '@react-native-community/slider'
 import JSZip from 'jszip'
 const { width, height } = Dimensions.get('window');
-interface Novel { id: string; title: string; author: string; status: string; episodeCount: number; genre: string; thumbnailUrl: string; platform: string; paid: string; updatedAt?: string }
+interface Novel { id: string; title: string; author: string; status: string; episodeCount: number; genre: string; thumbnailUrl: string; platform: string; paid: string; updatedAt?: string; badges?: string[] }
 interface Episode { id: string; num: string; title: string; date: string; href: string; paid: 'free' | 'partial' | 'paid' | ''; platform: string }
 interface NovelDetail { description: string; tags: string; thumbnail: string; }
 type FilterState = 'none' | 'include' | 'exclude'
@@ -61,22 +61,45 @@ window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'novels', data: { n
 return;
 }
 var items = pg.data.map(function(it) {
-var genres = (it.tags || []).filter(function(t){ return t && t.type === 'genre'; })
-.map(function(t){ return (t.name && t.name.ko) || ''; }).filter(Boolean);
+var tags = Array.isArray(it.tags) ? it.tags : [];
+var tagNames = tags.map(function(t) {
+  var name = t && t.name;
+  return String(typeof name === 'string' ? name : (name && (name.ko || name.en)) || (t && t.label) || '').trim();
+}).filter(Boolean);
+var isAdultTag = function(name) { return /^(19금|19세|성인|adult|19\+)$/i.test(name.trim()); };
+var isBlTag = function(name) { return /^BL$/i.test(name.trim()); };
+var isGlTag = function(name) { return /^(GL|백합)$/i.test(name.trim()); };
+var badges = [];
+if (tagNames.some(isAdultTag) || it.is_adult === true || it.adult === true) badges.push('19');
+if (tagNames.some(isBlTag)) badges.push('BL');
+if (tagNames.some(isGlTag)) badges.push('GL');
+var genres = tags.filter(function(t) {
+  if (!t || t.type !== 'genre') return false;
+  var name = t.name;
+  name = String(typeof name === 'string' ? name : (name && (name.ko || name.en)) || '').trim();
+  return !!name && !isAdultTag(name) && !isBlTag(name) && !isGlTag(name);
+}).map(function(t) {
+  var name = t.name;
+  return String(typeof name === 'string' ? name : (name && (name.ko || name.en)) || '').trim();
+}).filter(Boolean);
 var th = it.thumbnail ? '/storage/' + it.thumbnail : '';
 var done = !!it.completed_at || (it.metadata && it.metadata.ntk_status === 'completed');
 var le = it.latest_episode || {};
+var lastEp = String(it.last_ep || '');
+var epm = lastEp.match(/(\\d+)\\s*화/) || lastEp.match(/(\\d+)/);
+var episodeCount = epm ? parseInt(epm[1], 10) : (Number(le.sort) || Number(it.episodes_count) || 0);
 return {
-id: it.slug || '',
-title: it.title || '',
-author: '',
-status: done ? 'completed' : '',
-episodeCount: le.sort || 0,
-genre: genres.join(', '),
-thumbnailUrl: th,
-platform: '',
-paid: '',
-updatedAt: String(le.published_at || it.updated_at || '').slice(0, 10)
+  id: it.slug || '',
+  title: it.title || '',
+  author: '',
+  status: done ? 'completed' : '',
+  episodeCount: episodeCount,
+  genre: genres.join(', '),
+  badges: badges,
+  thumbnailUrl: th,
+  platform: '',
+  paid: '',
+  updatedAt: String(it.updated_at || le.published_at || '')
 };
 }).filter(function(n){ return n.id && n.title; });
 window.ReactNativeWebView.postMessage(JSON.stringify({
@@ -841,6 +864,7 @@ setNativeFailed(true)
 />
 )
 }
+
 export default function App() {
 const webviewRef = useRef<any>(null)
 const readerWebviewRef = useRef<any>(null)
@@ -2862,6 +2886,9 @@ style={StyleSheet.absoluteFill}
 ) : selectedNovel.author}
 {selectedNovel.author && selectedNovel.genre ? ' · ' : ''}{selectedNovel.genre}
 </Text>
+<Text style={[styles.authorTag, isDarkMode && styles.textDarkGrey, { marginTop: 4, marginBottom: 0 }]}>
+총 {episodes.length || selectedNovel.episodeCount || 0}화
+</Text>
 </View>
 </View>
 {novelDetail && (
@@ -3243,6 +3270,14 @@ ua={webViewCustomUA}
 style={StyleSheet.absoluteFill}
 />
 ) : null}
+{((item.badges && item.badges.length > 0) || isCompleted) && (
+<View style={{ position: 'absolute', top: 5, right: 5, alignItems: 'flex-end', gap: 3 }}>
+{(item.badges || []).map((badge: string) => (
+<Text key={`${item.id}_${badge}`} style={{ overflow: 'hidden', borderRadius: 3, paddingHorizontal: 5, paddingVertical: 3, color: '#fff', fontSize: 9, lineHeight: 11, fontWeight: '700', backgroundColor: badge === '19' ? '#DC2626' : badge === 'BL' ? '#4F46E5' : '#EC4899' }}>{badge}</Text>
+))}
+{isCompleted && <Text style={{ overflow: 'hidden', borderRadius: 3, paddingHorizontal: 5, paddingVertical: 3, color: '#fff', fontSize: 9, lineHeight: 11, fontWeight: '700', backgroundColor: '#059669' }}>완결</Text>}
+</View>
+)}
 </View>
 {unread > 0 && (
 <View style={styles.thumbUnreadBadge}>
@@ -3251,11 +3286,13 @@ style={StyleSheet.absoluteFill}
 )}
 {isFav && <Text style={styles.thumbFavStar}>⭐</Text>}
 <View style={{ flexDirection: 'row', gap: 3, marginTop: 3 }}>
-{isCompleted && <Text style={styles.statusBadgeDone}>완결</Text>}
 {item.paid === 'free' && <Text style={[styles.paidTag, styles.paidTagFree]}>무료</Text>}
 {item.paid === 'paid' && <Text style={[styles.paidTag, styles.paidTagPaid]}>💎</Text>}
 </View>
 <Text numberOfLines={2} style={[styles.thumbTitle, isDarkMode && styles.textDark]}>{item.title}</Text>
+<Text numberOfLines={1} style={{ fontSize: 10, color: isDarkMode ? '#AAA' : '#777', marginTop: 2 }}>
+{item.episodeCount ? `${item.episodeCount}화` : ''}
+</Text>
 </TouchableOpacity>
 )
 }
@@ -3264,6 +3301,9 @@ return (
 <TouchableOpacity style={{ flex: 1, padding: 16 }} onPress={() => fetchEpisodes(item)}>
 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
 <Text style={[styles.novelTitle, isDarkMode && styles.textDark]}>{item.title}</Text>
+{(item.badges || []).map((badge: string) => (
+<Text key={`${item.id}_list_${badge}`} style={{ overflow: 'hidden', borderRadius: 3, paddingHorizontal: 5, paddingVertical: 3, color: '#fff', fontSize: 10, fontWeight: '700', backgroundColor: badge === '19' ? '#DC2626' : badge === 'BL' ? '#4F46E5' : '#EC4899' }}>{badge}</Text>
+))}
 {isCompleted && <Text style={styles.statusBadgeDone}>완결</Text>}
 {unread > 0 && (
 <View style={styles.unreadBadge}>
@@ -3278,7 +3318,7 @@ return (
 </Text>
 ) : (
 <Text style={[styles.novelAuthor, isDarkMode && styles.textDarkGrey]}>
-{[item.author, item.genre, item.episodeCount ? `${item.episodeCount}화` : '', item.updatedAt ? `${item.updatedAt} 업데이트` : ''].filter(Boolean).join(' · ')}
+{[item.author, item.genre, item.episodeCount ? `${item.episodeCount}화` : ''].filter(Boolean).join(' · ')}
 </Text>
 )}
 {item.platform ? <Text style={styles.platformTag}>{item.platform}</Text> : null}
