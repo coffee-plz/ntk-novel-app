@@ -353,6 +353,29 @@ var minLength = 100;
 function cleanText(text) {
 return (text || '').replace(/\\u00a0/g, ' ').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
 }
+function extractRenderedText(rendered) {
+if (!rendered) return '';
+var clone = rendered.cloneNode(true);
+var unwanted = clone.querySelectorAll('.cover-wrapper, .cover-text, img, script, style, button, [role="button"]');
+for (var u = unwanted.length - 1; u >= 0; u--) {
+if (unwanted[u] && unwanted[u].parentNode) unwanted[u].parentNode.removeChild(unwanted[u]);
+}
+var visibleText = '';
+try { visibleText = cleanText(clone.innerText || ''); } catch (e) {}
+if (visibleText.length > 0) return visibleText;
+function walk(node) {
+if (!node) return '';
+if (node.nodeType === 3) return node.nodeValue || '';
+if (node.nodeType !== 1 && node.nodeType !== 11) return '';
+var tag = node.nodeType === 1 ? String(node.tagName || '').toUpperCase() : '';
+if (tag === 'BR') return '\\n';
+var out = '';
+for (var c = node.firstChild; c; c = c.nextSibling) out += walk(c);
+if (/^(P|DIV|SECTION|ARTICLE|LI|BLOCKQUOTE|H[1-6])$/.test(tag)) out += '\\n';
+return out;
+}
+return cleanText(walk(clone));
+}
 function sendReader(text) {
 if (sent || window.__novelReaderSentUrl === location.href) return;
 sent = true;
@@ -419,6 +442,19 @@ var line = cleanText(paragraphs[p].innerText || paragraphs[p].textContent || '')
 if (line) lines.push(line);
 }
 var candidate = cleanText(lines.join('\\n'));
+// 뉴토끼는 회차에 따라 p 문단 또는 i.icon.ion-ios-arrow-up 안에 본문을 넣는다.
+// 두 구조가 함께 존재할 수 있으므로 각각 추출한 뒤 더 긴 결과를 사용한다.
+var rendered = root.querySelector('.novel-epub-rendered');
+if (rendered) {
+// p/i 요소 외에도 렌더링 컨테이너 자체의 텍스트와 <br> 줄바꿈을 추출한다.
+var renderedText = extractRenderedText(rendered);
+if (renderedText.length > candidate.length) candidate = renderedText;
+var textElements = rendered.querySelectorAll('i.icon.ion-ios-arrow-up');
+for (var t = 0; t < textElements.length; t++) {
+var elementText = cleanText(textElements[t].innerText || '');
+if (elementText.length > candidate.length) candidate = elementText;
+}
+}
 if (candidate.length > bestText.length) bestText = candidate;
 }
 if (bestText.length > minLength) return sendReader(bestText);
@@ -444,6 +480,29 @@ var host = document.querySelector('article.novel-viewer div[style*="--novel-font
 function cleanText(text) {
 return (text || '').replace(/\\u00a0/g, ' ').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
 }
+function extractRenderedText(rendered) {
+if (!rendered) return '';
+var clone = rendered.cloneNode(true);
+var unwanted = clone.querySelectorAll('.cover-wrapper, .cover-text, img, script, style, button, [role="button"]');
+for (var u = unwanted.length - 1; u >= 0; u--) {
+if (unwanted[u] && unwanted[u].parentNode) unwanted[u].parentNode.removeChild(unwanted[u]);
+}
+var visibleText = '';
+try { visibleText = cleanText(clone.innerText || ''); } catch (e) {}
+if (visibleText.length > 0) return visibleText;
+function walk(node) {
+if (!node) return '';
+if (node.nodeType === 3) return node.nodeValue || '';
+if (node.nodeType !== 1 && node.nodeType !== 11) return '';
+var tag = node.nodeType === 1 ? String(node.tagName || '').toUpperCase() : '';
+if (tag === 'BR') return '\\n';
+var out = '';
+for (var c = node.firstChild; c; c = c.nextSibling) out += walk(c);
+if (/^(P|DIV|SECTION|ARTICLE|LI|BLOCKQUOTE|H[1-6])$/.test(tag)) out += '\\n';
+return out;
+}
+return cleanText(walk(clone));
+}
 var info = [];
 var bestText = '';
 roots.forEach(function(entry, index) {
@@ -456,6 +515,20 @@ var line = cleanText(ps[i].innerText || ps[i].textContent || '');
 if (line) lines.push(line);
 }
 var candidate = cleanText(lines.join('\\n\\n'));
+var rendered = root && root.querySelector ? root.querySelector('.novel-epub-rendered') : null;
+var renderedTextLength = 0;
+var iconTextLength = 0;
+if (rendered) {
+var renderedText = extractRenderedText(rendered);
+renderedTextLength = renderedText.length;
+if (renderedText.length > candidate.length) candidate = renderedText;
+var textElements = rendered.querySelectorAll('i.icon.ion-ios-arrow-up');
+for (var t = 0; t < textElements.length; t++) {
+var elementText = cleanText(textElements[t].innerText || '');
+if (elementText.length > iconTextLength) iconTextLength = elementText.length;
+if (elementText.length > candidate.length) candidate = elementText;
+}
+}
 if (candidate.length > bestText.length) bestText = candidate;
 info.push({
 index: index,
@@ -463,6 +536,8 @@ mode: entry && entry.mode ? entry.mode : 'unknown',
 hostTag: h ? h.tagName : null,
 hostStyle: h && h.getAttribute ? h.getAttribute('style') : null,
 paragraphCount: ps.length,
+iconTextLength: iconTextLength,
+renderedTextLength: renderedTextLength,
 textLength: root ? String(root.textContent || '').length : 0,
 extractedTextLength: candidate.length
 });
@@ -1766,6 +1841,29 @@ var ep = ${epJson};
 function cleanText(text) {
 return (text || '').replace(/\\u00a0/g, ' ').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
 }
+function extractRenderedText(rendered) {
+if (!rendered) return '';
+var clone = rendered.cloneNode(true);
+var unwanted = clone.querySelectorAll('.cover-wrapper, .cover-text, img, script, style, button, [role="button"]');
+for (var u = unwanted.length - 1; u >= 0; u--) {
+if (unwanted[u] && unwanted[u].parentNode) unwanted[u].parentNode.removeChild(unwanted[u]);
+}
+var visibleText = '';
+try { visibleText = cleanText(clone.innerText || ''); } catch (e) {}
+if (visibleText.length > 0) return visibleText;
+function walk(node) {
+if (!node) return '';
+if (node.nodeType === 3) return node.nodeValue || '';
+if (node.nodeType !== 1 && node.nodeType !== 11) return '';
+var tag = node.nodeType === 1 ? String(node.tagName || '').toUpperCase() : '';
+if (tag === 'BR') return '\\n';
+var out = '';
+for (var c = node.firstChild; c; c = c.nextSibling) out += walk(c);
+if (/^(P|DIV|SECTION|ARTICLE|LI|BLOCKQUOTE|H[1-6])$/.test(tag)) out += '\\n';
+return out;
+}
+return cleanText(walk(clone));
+}
 function sendAppend(text) {
 if (sent) return;
 sent = true;
@@ -1801,6 +1899,19 @@ var line = cleanText(paragraphs[p].innerText || paragraphs[p].textContent || '')
 if (line) lines.push(line);
 }
 var candidate = cleanText(lines.join('\\n'));
+// 뉴토끼는 회차에 따라 p 문단 또는 i.icon.ion-ios-arrow-up 안에 본문을 넣는다.
+// 두 구조가 함께 존재할 수 있으므로 각각 추출한 뒤 더 긴 결과를 사용한다.
+var rendered = root.querySelector('.novel-epub-rendered');
+if (rendered) {
+// p/i 요소 외에도 렌더링 컨테이너 자체의 텍스트와 <br> 줄바꿈을 추출한다.
+var renderedText = extractRenderedText(rendered);
+if (renderedText.length > candidate.length) candidate = renderedText;
+var textElements = rendered.querySelectorAll('i.icon.ion-ios-arrow-up');
+for (var t = 0; t < textElements.length; t++) {
+var elementText = cleanText(textElements[t].innerText || '');
+if (elementText.length > candidate.length) candidate = elementText;
+}
+}
 if (candidate.length > bestText.length) bestText = candidate;
 }
 if (bestText.length > 100) return sendAppend(bestText);
