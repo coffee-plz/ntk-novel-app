@@ -9,7 +9,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import Slider from '@react-native-community/slider'
 import JSZip from 'jszip'
 const { width, height } = Dimensions.get('window');
-interface Novel { id: string; title: string; author: string; status: string; episodeCount: number; genre: string; thumbnailUrl: string; platform: string; paid: string; updatedAt?: string; badges?: string[] }
+interface Novel { id: string; title: string; author: string; status: string; episodeCount: number; genre: string; thumbnailUrl: string; platform: string; paid: string; updatedAt?: string; badges?: string[]; sourceSiteId?: string }
 interface Episode { id: string; num: string; title: string; date: string; href: string; paid: 'free' | 'partial' | 'paid' | ''; platform: string }
 interface NovelDetail { description: string; tags: string; thumbnail: string; }
 type FilterState = 'none' | 'include' | 'exclude'
@@ -353,18 +353,6 @@ var minLength = 100;
 function cleanText(text) {
 return (text || '').replace(/\\u00a0/g, ' ').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
 }
-function hasReaderContext() {
-if (document.querySelector('#novel_content, article.novel-viewer, .novel-epub-rendered')) return true;
-var capturedRoots = window.__novelCapturedShadowRoots || [];
-for (var i = 0; i < capturedRoots.length; i++) {
-var entry = capturedRoots[i];
-var root = entry && entry.root ? entry.root : entry;
-var host = entry && entry.host ? entry.host : null;
-if (root && root.querySelector && root.querySelector('.novel-epub-rendered')) return true;
-if (host && host.closest && host.closest('article.novel-viewer')) return true;
-}
-return false;
-}
 function extractRenderedText(rendered) {
 if (!rendered) return '';
 var clone = rendered.cloneNode(true);
@@ -428,10 +416,6 @@ text: text && text.trim().length > 10 ? text.trim() : '본문을 불러오지 �
 }
 var timer = setInterval(function() {
 checkCount++;
-if (!hasReaderContext()) {
-if (checkCount >= maxChecks) clearInterval(timer);
-return;
-}
 if (typeof window.__novelTTSText === 'string') {
 var text = cleanText(window.__novelTTSText);
 if (text.length > minLength) return sendReader(text);
@@ -493,21 +477,6 @@ const READER_DIAGNOSTIC_JS = `
 try {
 var roots = window.__novelCapturedShadowRoots || [];
 var host = document.querySelector('article.novel-viewer div[style*="--novel-font-size"]');
-var readerContent = document.querySelector('#novel_content, article.novel-viewer, .novel-epub-rendered');
-var hasReaderContext = !!readerContent;
-if (!hasReaderContext) {
-for (var contextIndex = 0; contextIndex < roots.length; contextIndex++) {
-var contextEntry = roots[contextIndex];
-var contextRoot = contextEntry && contextEntry.root ? contextEntry.root : contextEntry;
-var contextHost = contextEntry && contextEntry.host ? contextEntry.host : null;
-if ((contextRoot && contextRoot.querySelector && contextRoot.querySelector('.novel-epub-rendered')) ||
-(contextHost && contextHost.closest && contextHost.closest('article.novel-viewer'))) {
-hasReaderContext = true;
-break;
-}
-}
-}
-if (!hasReaderContext) return true;
 function cleanText(text) {
 return (text || '').replace(/\\u00a0/g, ' ').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
 }
@@ -1054,6 +1023,24 @@ const [webViewReaderUrl, setWebViewReaderUrl] = useState('')
 const [webViewReaderTitle, setWebViewReaderTitle] = useState('')
 const [downloadEnabled, setDownloadEnabled] = useState<Record<string, boolean>>({})
 const [downloadedNovels, setDownloadedNovels] = useState<Record<string, { novel: Novel, episodes: Record<string, Episode & { fileName: string, savedAt: number }> }>>({})
+const downloadKey = (novelId: string, siteId: string = activeSiteId) => `${siteId}::${novelId}`
+const getDownloadedEntry = (novelId: string, siteId: string = activeSiteId) => downloadedNovels[downloadKey(novelId, siteId)]
+const persistDownloadedNovels = (updated: Record<string, { novel: Novel, episodes: Record<string, Episode & { fileName: string, savedAt: number }> }>, siteId: string) => {
+const siteData: Record<string, any> = {}
+Object.values(updated).forEach(entry => {
+const entrySiteId = entry.novel.sourceSiteId || 'main'
+if (entrySiteId === siteId) siteData[entry.novel.id] = entry
+})
+AsyncStorage.setItem(sk('downloadedNovelsMeta', siteId), JSON.stringify(siteData)).catch(e => console.log(e))
+}
+const persistDownloadEnabled = (updated: Record<string, boolean>, siteId: string) => {
+const siteData: Record<string, boolean> = {}
+const prefix = `${siteId}::`
+Object.entries(updated).forEach(([key, enabled]) => {
+if (key.startsWith(prefix)) siteData[key.slice(prefix.length)] = enabled
+})
+AsyncStorage.setItem(sk('novelDownloadEnabled', siteId), JSON.stringify(siteData)).catch(e => console.log(e))
+}
 const [readerLoadFailed, setReaderLoadFailed] = useState(false)
 const [isZipping, setIsZipping] = useState(false)
 const [isOfflineMode, setIsOfflineMode] = useState(false)
@@ -1230,20 +1217,37 @@ if (savedActive && loaded.some(x => x.id === savedActive)) setActiveSiteId(saved
 })()
 }, [])
 useEffect(() => {
-(async () => {
-const get = async (k: string, fb: any) => {
+let cancelled = false
+;(async () => {
+const get = async (k: string, siteId: string, fb: any) => {
 try {
-const v = await AsyncStorage.getItem(sk(k, activeSiteId))
+const v = await AsyncStorage.getItem(sk(k, siteId))
 return v ? JSON.parse(v) : fb
 } catch (e) { return fb }
 }
-setReadHistory(await get('novelReadHistory', {}))
-setReadEpisodes(await get('novelReadEpisodes', {}))
-setFavorites(await get('novelFavorites', []))
-setDownloadEnabled(await get('novelDownloadEnabled', {}))
-setDownloadedNovels(await get('downloadedNovelsMeta', {}))
+setReadHistory(await get('novelReadHistory', activeSiteId, {}))
+setReadEpisodes(await get('novelReadEpisodes', activeSiteId, {}))
+setFavorites(await get('novelFavorites', activeSiteId, []))
+const mergedDownloads: Record<string, any> = {}
+const mergedDownloadEnabled: Record<string, boolean> = {}
+for (const site of sites) {
+const siteMeta = await get('downloadedNovelsMeta', site.id, {})
+Object.entries(siteMeta || {}).forEach(([novelId, rawEntry]: [string, any]) => {
+const entry = { ...rawEntry, novel: { ...rawEntry.novel, sourceSiteId: site.id } }
+mergedDownloads[downloadKey(novelId, site.id)] = entry
+})
+const siteEnabled = await get('novelDownloadEnabled', site.id, {})
+Object.entries(siteEnabled || {}).forEach(([novelId, enabled]) => {
+mergedDownloadEnabled[downloadKey(novelId, site.id)] = !!enabled
+})
+}
+if (!cancelled) {
+setDownloadedNovels(mergedDownloads)
+setDownloadEnabled(mergedDownloadEnabled)
+}
 })()
-}, [activeSiteId])
+return () => { cancelled = true }
+}, [activeSiteId, sites])
 const changeFontSize = async (amount: number) => {
 const nextSize = Math.max(12, Math.min(30, readerFontSize + amount))
 setReaderFontSize(nextSize)
@@ -1331,16 +1335,19 @@ const addHistoryItemToFavorites = (item: Novel) => {
 pendingFavoriteRef.current = { id: item.id, title: item.title }
 webviewRef.current?.injectJavaScript(isInertia ? makeFetchNovelInfoInertiaJS(item.id) : makeFetchNovelInfoJS(item.id))
 }
-const setDownloadPreference = async (novelId: string, enabled: boolean) => {
+const setDownloadPreference = async (novelId: string, enabled: boolean, siteId: string = activeSiteId) => {
 setDownloadEnabled(prev => {
-const updated = { ...prev, [novelId]: enabled }
-AsyncStorage.setItem(sk('novelDownloadEnabled'), JSON.stringify(updated)).catch(e => console.log(e))
+const updated = { ...prev, [downloadKey(novelId, siteId)]: enabled }
+persistDownloadEnabled(updated, siteId)
 return updated
 })
 }
 const saveEpisodeToDownload = async (novel: Novel, episode: Episode, text: string) => {
 try {
-const dir = `${dlRoot()}${novel.id}/`
+const siteId = novel.sourceSiteId || activeSiteId
+const key = downloadKey(novel.id, siteId)
+const novelWithSource = { ...novel, sourceSiteId: siteId }
+const dir = `${dlRoot(siteId)}${novel.id}/`
 const dirInfo = await FileSystem.getInfoAsync(dir)
 if (!dirInfo.exists) {
 await FileSystem.makeDirectoryAsync(dir, { intermediates: true })
@@ -1349,57 +1356,58 @@ const safeNum = (episode.num || '').replace(/[\/:*?"<>|]/g, '_')
 const safeTitle = (episode.title || '').replace(/[\/:*?"<>|]/g, '_')
 const fileName = `${safeNum}_${safeTitle}.txt`.replace(/^_+/, '')
 const filePath = dir + fileName
-const existingMeta = downloadedNovels[novel.id]?.episodes[episode.id]
+const existingMeta = getDownloadedEntry(novel.id, siteId)?.episodes[episode.id]
 if (existingMeta && existingMeta.fileName !== fileName) {
 await FileSystem.deleteAsync(dir + existingMeta.fileName, { idempotent: true })
 }
 await FileSystem.writeAsStringAsync(filePath, text, { encoding: 'utf8' })
 setDownloadedNovels(prev => {
-const existing = prev[novel.id] || { novel, episodes: {} }
+const existing = prev[key] || { novel: novelWithSource, episodes: {} }
 const updated = {
 ...prev,
-[novel.id]: {
-novel: { ...existing.novel, ...novel },
+[key]: {
+novel: { ...existing.novel, ...novelWithSource },
 episodes: {
 ...existing.episodes,
 [episode.id]: { ...episode, fileName, savedAt: Date.now() }
 }
 }
 }
-AsyncStorage.setItem(sk('downloadedNovelsMeta'), JSON.stringify(updated)).catch(e => console.log(e))
+persistDownloadedNovels(updated, siteId)
 return updated
 })
 } catch (e) { console.log('다운로드 저장 오류', e) }
 }
-const deleteEpisodeDownload = async (novelId: string, episodeId: string) => {
+const deleteEpisodeDownload = async (novelId: string, episodeId: string, siteId: string = selectedNovel?.sourceSiteId || activeSiteId) => {
 try {
-const entry = downloadedNovels[novelId]
+const key = downloadKey(novelId, siteId)
+const entry = downloadedNovels[key]
 const meta = entry?.episodes[episodeId]
 if (!entry || !meta) return
-const dir = `${dlRoot()}${novelId}/`
+const dir = `${dlRoot(siteId)}${novelId}/`
 await FileSystem.deleteAsync(dir + meta.fileName, { idempotent: true })
 setDownloadedNovels(prev => {
-const existing = prev[novelId]
+const existing = prev[key]
 if (!existing) return prev
 const newEpisodes = { ...existing.episodes }
 delete newEpisodes[episodeId]
 const updated = { ...prev }
 if (Object.keys(newEpisodes).length === 0) {
-delete updated[novelId]
+delete updated[key]
 } else {
-updated[novelId] = { ...existing, episodes: newEpisodes }
+updated[key] = { ...existing, episodes: newEpisodes }
 }
-AsyncStorage.setItem(sk('downloadedNovelsMeta'), JSON.stringify(updated)).catch(e => console.log(e))
+persistDownloadedNovels(updated, siteId)
 return updated
 })
 } catch (e) { console.log(e) }
 }
-const shareNovelZip = async (novelId: string) => {
-const entry = downloadedNovels[novelId]
+const shareNovelZip = async (novelId: string, siteId: string = activeSiteId) => {
+const entry = getDownloadedEntry(novelId, siteId)
 if (!entry) return
 setIsZipping(true)
 try {
-const dir = `${dlRoot()}${novelId}/`
+const dir = `${dlRoot(siteId)}${novelId}/`
 const dirInfo = await FileSystem.getInfoAsync(dir)
 if (!dirInfo.exists) {
 Alert.alert('알림', '저장된 화가 없습니다.')
@@ -1431,14 +1439,15 @@ Alert.alert('오류', `압축 파일 생성에 실패했습니다.\n${e?.message
 setIsZipping(false)
 }
 }
-const deleteNovelDownload = async (novelId: string) => {
+const deleteNovelDownload = async (novelId: string, siteId: string = activeSiteId) => {
 try {
-const dir = `${dlRoot()}${novelId}/`
+const key = downloadKey(novelId, siteId)
+const dir = `${dlRoot(siteId)}${novelId}/`
 await FileSystem.deleteAsync(dir, { idempotent: true })
 setDownloadedNovels(prev => {
 const updated = { ...prev }
-delete updated[novelId]
-AsyncStorage.setItem(sk('downloadedNovelsMeta'), JSON.stringify(updated)).catch(e => console.log(e))
+delete updated[key]
+persistDownloadedNovels(updated, siteId)
 return updated
 })
 } catch (e) { console.log(e) }
@@ -1640,7 +1649,7 @@ openDebugModal(msg.html)
 return
 }
 if (msg.type === 'novels') {
-const newNovels = msg.data.novels || []
+const newNovels = (msg.data.novels || []).map((novel: Novel) => ({ ...novel, sourceSiteId: activeSiteId }))
 setIsRefreshing(false)
 setHasMore(msg.hasMore !== false)
 if (msg.page === 1) setNovels(newNovels)
@@ -1735,7 +1744,7 @@ setIsLoadingNextChapter(false)
 loadingNextChapterRef.current = false
 if (msg.text && msg.text !== '본문을 불러오지 못했습니다.') {
 setReaderChapters(prev => [...prev, { episode: ep, text: msg.text }])
-if (selectedNovel && downloadEnabled[selectedNovel.id]) {
+if (selectedNovel && downloadEnabled[downloadKey(selectedNovel.id, selectedNovel.sourceSiteId || activeSiteId)]) {
 saveEpisodeToDownload(selectedNovel, ep, msg.text)
 }
 }
@@ -1746,7 +1755,7 @@ setReaderText(msg.text)
 setReaderChapters([])
 setScrollProgress(0)
 setStep('reader')
-if (selectedNovel && selectedEpisode && downloadEnabled[selectedNovel.id]) {
+if (selectedNovel && selectedEpisode && downloadEnabled[downloadKey(selectedNovel.id, selectedNovel.sourceSiteId || activeSiteId)]) {
 saveEpisodeToDownload(selectedNovel, selectedEpisode, msg.text)
 }
 } else {
@@ -1762,7 +1771,7 @@ setIsLoadingNextChapter(false)
 loadingNextChapterRef.current = false
 if (msg.episode && msg.text && msg.text !== '본문을 불러오지 못했습니다.') {
 setReaderChapters(prev => [...prev, { episode: msg.episode, text: msg.text }])
-if (selectedNovel && downloadEnabled[selectedNovel.id]) {
+if (selectedNovel && downloadEnabled[downloadKey(selectedNovel.id, selectedNovel.sourceSiteId || activeSiteId)]) {
 saveEpisodeToDownload(selectedNovel, msg.episode, msg.text)
 }
 }
@@ -1792,7 +1801,8 @@ const pending = pendingFavoriteRef.current
 pendingFavoriteRef.current = null
 const newNovel: Novel = {
 ...msg.data,
-title: msg.data.title || pending.title
+title: msg.data.title || pending.title,
+sourceSiteId: activeSiteId
 }
 setFavorites(prev => {
 if (prev.some(fav => fav.id === newNovel.id)) return prev
@@ -1990,7 +2000,8 @@ setIsLoadingOlderEpisodes(true)
 webviewRef.current?.injectJavaScript(makeFetchOlderEpisodesJS(selectedNovel.id, episodesCursor))
 }
 const viewDownloadedEpisodes = (novel: Novel) => {
-const entry = downloadedNovels[novel.id]
+const siteId = novel.sourceSiteId || activeSiteId
+const entry = getDownloadedEntry(novel.id, siteId)
 const eps: Episode[] = entry
 ? Object.values(entry.episodes)
 .sort((a, b) => (parseFloat(b.num.replace(/[^0-9.]/g, '')) || 0) - (parseFloat(a.num.replace(/[^0-9.]/g, '')) || 0))
@@ -2020,7 +2031,7 @@ setStep('episodes')
 }
 useEffect(() => {
 if (isOfflineMode && selectedNovel && step === 'episodes') {
-const entry = downloadedNovels[selectedNovel.id]
+const entry = getDownloadedEntry(selectedNovel.id, selectedNovel.sourceSiteId || activeSiteId)
 const eps: Episode[] = entry
 ? Object.values(entry.episodes)
 .sort((a, b) => (parseFloat(b.num.replace(/[^0-9.]/g, '')) || 0) - (parseFloat(a.num.replace(/[^0-9.]/g, '')) || 0))
@@ -2080,9 +2091,10 @@ setShowReaderUI(true)
 readerUrlRef.current = ''
 setStep('loading')
 try {
-const meta = downloadedNovels[selectedNovel.id]?.episodes[episode.id]
+const siteId = selectedNovel.sourceSiteId || activeSiteId
+const meta = getDownloadedEntry(selectedNovel.id, siteId)?.episodes[episode.id]
 if (!meta) throw new Error('저장된 파일 정보를 찾을 수 없습니다.')
-const dir = `${dlRoot()}${selectedNovel.id}/`
+const dir = `${dlRoot(siteId)}${selectedNovel.id}/`
 const text = await FileSystem.readAsStringAsync(dir + meta.fileName, { encoding: 'utf8' })
 setReaderText(text)
 setScrollProgress(0)
@@ -2118,7 +2130,7 @@ if (!episode.href) {
 Alert.alert('오류', '이 화의 원본 링크 정보가 없어 다시 받을 수 없습니다. 목록에서 새로 읽으면 다시 저장됩니다.')
 return
 }
-await deleteEpisodeDownload(selectedNovel.id, episode.id)
+await deleteEpisodeDownload(selectedNovel.id, episode.id, selectedNovel.sourceSiteId || activeSiteId)
 downloadEpisodeOnly(episode)
 }
 const processBatchQueue = () => {
@@ -2182,7 +2194,7 @@ Alert.alert('알림', '에피소드 목록이 없습니다.')
 return
 }
 const downloadable = episodes.filter(ep => !!ep.href)
-const notDownloaded = downloadable.filter(ep => !downloadedNovels[selectedNovel.id]?.episodes[ep.id])
+const notDownloaded = downloadable.filter(ep => !getDownloadedEntry(selectedNovel.id, selectedNovel.sourceSiteId || activeSiteId)?.episodes[ep.id])
 if (downloadable.length === 0) {
 Alert.alert('알림', '받을 수 있는 화 정보가 없습니다.')
 return
@@ -2973,10 +2985,10 @@ await AsyncStorage.setItem(sk('novelReadHistory'), JSON.stringify(newHistory))
 <View style={[styles.epMenuDivider, isDarkMode && styles.borderDark]} />
 <TouchableOpacity style={styles.epMenuItem} onPress={() => {
 setShowEpMenu(false)
-setDownloadPreference(selectedNovel.id, !downloadEnabled[selectedNovel.id])
+setDownloadPreference(selectedNovel.id, !downloadEnabled[downloadKey(selectedNovel.id, selectedNovel.sourceSiteId || activeSiteId)], selectedNovel.sourceSiteId || activeSiteId)
 }}>
 <Text style={[styles.epMenuItemText, isDarkMode && styles.textDark]}>
-{downloadEnabled[selectedNovel.id] ? '💾 자동 다운로드 끄기' : '💾 자동 다운로드 켜기'}
+{downloadEnabled[downloadKey(selectedNovel.id, selectedNovel.sourceSiteId || activeSiteId)] ? '💾 자동 다운로드 끄기' : '💾 자동 다운로드 켜기'}
 </Text>
 </TouchableOpacity>
 {!isOfflineMode && (
@@ -3050,7 +3062,7 @@ if (firstEp) goToEpisode(firstEp)
 }}>
 <Text style={[styles.actionButtonText, isDarkMode && styles.textDark]}>1화부터</Text>
 </TouchableOpacity>
-{readHistory[selectedNovel.id] && (!isOfflineMode || downloadedNovels[selectedNovel.id]?.episodes[readHistory[selectedNovel.id].id]) && (
+{readHistory[selectedNovel.id] && (!isOfflineMode || getDownloadedEntry(selectedNovel.id, selectedNovel.sourceSiteId || activeSiteId)?.episodes[readHistory[selectedNovel.id].id]) && (
 <TouchableOpacity style={[styles.actionButton, styles.resumeButton]} onPress={() => goToEpisode(readHistory[selectedNovel.id])}>
 <Text style={styles.resumeButtonText}>이어서 보기 ({readHistory[selectedNovel.id].num})</Text>
 </TouchableOpacity>
@@ -3061,7 +3073,7 @@ const isRead = readEpisodes[`${selectedNovel.id}_${item.id}`]
 const isLastRead = readHistory[selectedNovel.id]?.id === item.id
 const paidLabel = item.paid === 'free' ? null : item.paid === 'partial' ? '🔸' : item.paid === 'paid' ? '💎' : null
 const paidStyle = item.paid === 'partial' ? styles.badgePartial : item.paid === 'paid' ? styles.badgePaid : null
-const isDownloaded = !!downloadedNovels[selectedNovel.id]?.episodes[item.id]
+const isDownloaded = !!getDownloadedEntry(selectedNovel.id, selectedNovel.sourceSiteId || activeSiteId)?.episodes[item.id]
 return (
 <TouchableOpacity key={`ep_${item.id}_${index}`} style={[styles.card, isDarkMode && styles.borderDark]} onPress={() => goToEpisode(item)}>
 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -3099,7 +3111,7 @@ downloadEpisodeOnly(item)
 <TouchableOpacity style={styles.epDownloadBtn} onPress={() => {
 Alert.alert('삭제', `${item.num} ${item.title}\n저장된 파일을 삭제할까요?`, [
 { text: '취소', style: 'cancel' },
-{ text: '삭제', style: 'destructive', onPress: () => deleteEpisodeDownload(selectedNovel.id, item.id) }
+{ text: '삭제', style: 'destructive', onPress: () => deleteEpisodeDownload(selectedNovel.id, item.id, selectedNovel.sourceSiteId || activeSiteId) }
 ])
 }}>
 <Text style={{ fontSize: 14, color: '#FF3B30' }}>🗑</Text>
@@ -3167,7 +3179,7 @@ await AsyncStorage.setItem(sk('novelReadHistory'), JSON.stringify({}))
 </TouchableOpacity>
 </View>
 </View>
-{sites.length > 1 && (
+{sites.length > 1 && novelStatus !== 'downloads' && (
 <ScrollView horizontal showsHorizontalScrollIndicator={false}
 style={{ flexGrow: 0, marginBottom: 8 }}
 contentContainerStyle={{ paddingHorizontal: 16, gap: 6 }}>
@@ -3370,24 +3382,27 @@ const isFav = favorites.some(fav => fav.id === item.id)
 const unread = unreadCounts[item.id] || 0
 const isCompleted = item.status === 'completed'
 if (novelStatus === 'downloads') {
-const entry = downloadedNovels[item.id]
+const sourceSiteId = item.sourceSiteId || activeSiteId
+const entry = getDownloadedEntry(item.id, sourceSiteId)
 const epCount = entry ? Object.keys(entry.episodes).length : 0
-const isOn = !!downloadEnabled[item.id]
+const isOn = !!downloadEnabled[downloadKey(item.id, sourceSiteId)]
+const sourceSite = sites.find(site => site.id === sourceSiteId)
+const sourceLabel = sourceSiteId === 'main' ? '뉴토끼' : (sourceSite?.name || '기타')
 return (
 <View style={[styles.cardContainer, isDarkMode && styles.borderDark]}>
 <TouchableOpacity style={{ flex: 1, padding: 16 }} onPress={() => viewDownloadedEpisodes(item)}>
 <Text style={[styles.novelTitle, isDarkMode && styles.textDark]}>{item.title}</Text>
 <Text style={[styles.novelAuthor, isDarkMode && styles.textDarkGrey]}>
-{item.author ? `${item.author} · ` : ''}저장된 화 {epCount}개{isOn ? ' · 자동저장 ON' : ' · 자동저장 OFF'}
+{sourceLabel} · {item.author ? `${item.author} · ` : ''}저장된 화 {epCount}개{isOn ? ' · 자동저장 ON' : ' · 자동저장 OFF'}
 </Text>
 </TouchableOpacity>
-<TouchableOpacity style={styles.favoriteListBtn} disabled={isZipping} onPress={() => shareNovelZip(item.id)}>
+<TouchableOpacity style={styles.favoriteListBtn} disabled={isZipping} onPress={() => shareNovelZip(item.id, sourceSiteId)}>
 <Text style={{ fontSize: 18 }}>{isZipping ? '⏳' : '📦'}</Text>
 </TouchableOpacity>
 <TouchableOpacity style={[styles.favoriteListBtn, { paddingLeft: 0 }]} onPress={() => {
 Alert.alert('삭제', `'${item.title}'의 다운로드된 파일을 모두 삭제할까요?`, [
 { text: '취소', style: 'cancel' },
-{ text: '삭제', style: 'destructive', onPress: () => deleteNovelDownload(item.id) }
+{ text: '삭제', style: 'destructive', onPress: () => deleteNovelDownload(item.id, sourceSiteId) }
 ])
 }}>
 <Text style={{ fontSize: 18, color: '#FF3B30' }}>🗑</Text>
