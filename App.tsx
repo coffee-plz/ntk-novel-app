@@ -353,6 +353,18 @@ var minLength = 100;
 function cleanText(text) {
 return (text || '').replace(/\\u00a0/g, ' ').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
 }
+function hasReaderContext() {
+if (document.querySelector('#novel_content, article.novel-viewer, .novel-epub-rendered')) return true;
+var capturedRoots = window.__novelCapturedShadowRoots || [];
+for (var i = 0; i < capturedRoots.length; i++) {
+var entry = capturedRoots[i];
+var root = entry && entry.root ? entry.root : entry;
+var host = entry && entry.host ? entry.host : null;
+if (root && root.querySelector && root.querySelector('.novel-epub-rendered')) return true;
+if (host && host.closest && host.closest('article.novel-viewer')) return true;
+}
+return false;
+}
 function extractRenderedText(rendered) {
 if (!rendered) return '';
 var clone = rendered.cloneNode(true);
@@ -416,6 +428,10 @@ text: text && text.trim().length > 10 ? text.trim() : '본문을 불러오지 �
 }
 var timer = setInterval(function() {
 checkCount++;
+if (!hasReaderContext()) {
+if (checkCount >= maxChecks) clearInterval(timer);
+return;
+}
 if (typeof window.__novelTTSText === 'string') {
 var text = cleanText(window.__novelTTSText);
 if (text.length > minLength) return sendReader(text);
@@ -477,6 +493,21 @@ const READER_DIAGNOSTIC_JS = `
 try {
 var roots = window.__novelCapturedShadowRoots || [];
 var host = document.querySelector('article.novel-viewer div[style*="--novel-font-size"]');
+var readerContent = document.querySelector('#novel_content, article.novel-viewer, .novel-epub-rendered');
+var hasReaderContext = !!readerContent;
+if (!hasReaderContext) {
+for (var contextIndex = 0; contextIndex < roots.length; contextIndex++) {
+var contextEntry = roots[contextIndex];
+var contextRoot = contextEntry && contextEntry.root ? contextEntry.root : contextEntry;
+var contextHost = contextEntry && contextEntry.host ? contextEntry.host : null;
+if ((contextRoot && contextRoot.querySelector && contextRoot.querySelector('.novel-epub-rendered')) ||
+(contextHost && contextHost.closest && contextHost.closest('article.novel-viewer'))) {
+hasReaderContext = true;
+break;
+}
+}
+}
+if (!hasReaderContext) return true;
 function cleanText(text) {
 return (text || '').replace(/\\u00a0/g, ' ').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
 }
