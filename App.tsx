@@ -1150,6 +1150,7 @@ const [authorSearchExact, setAuthorSearchExact] = useState(true)
 const [showGenreModal, setShowGenreModal] = useState(false)
 const [showSettingsModal, setShowSettingsModal] = useState(false)
 const [isDarkMode, setIsDarkMode] = useState(false)
+const [debugMode, setDebugMode] = useState(false)
 const [sites, setSites] = useState<Site[]>(DEFAULT_SITES)
 const [activeSiteId, setActiveSiteId] = useState('main')
 const [inputDomain, setInputDomain] = useState('')
@@ -1387,6 +1388,8 @@ useEffect(() => {
 try {
 const dm = await AsyncStorage.getItem('isDarkMode')
 if (dm) setIsDarkMode(JSON.parse(dm))
+const savedDebugMode = await AsyncStorage.getItem('debugMode')
+if (savedDebugMode !== null) setDebugMode(JSON.parse(savedDebugMode))
 const fs = await AsyncStorage.getItem('readerFontSize')
 if (fs) setReaderFontSize(Number(fs))
 let loaded: Site[]
@@ -1706,6 +1709,13 @@ setIsDarkMode(nextMode)
 await AsyncStorage.setItem('isDarkMode', JSON.stringify(nextMode))
 } catch (e) { console.log(e) }
 }
+const toggleDebugMode = async () => {
+try {
+const nextMode = !debugMode
+setDebugMode(nextMode)
+await AsyncStorage.setItem('debugMode', JSON.stringify(nextMode))
+} catch (e) { console.log(e) }
+}
 const openDebugModal = (rawDebug: string) => {
 let formatted = rawDebug || ''
 try {
@@ -1832,7 +1842,7 @@ const onMessage = (event: any) => {
 try {
 const msg = JSON.parse(event.nativeEvent.data)
 if (msg.type === 'debug') {
-openDebugModal(msg.html)
+if (debugMode) openDebugModal(msg.html)
 return
 }
 if (msg.type === 'novels') {
@@ -2727,6 +2737,12 @@ isDarkMode && styles.textDark,
 <Text style={[styles.settingLabel, isDarkMode && styles.textDark]}>다크 모드</Text>
 <TouchableOpacity style={[styles.toggleBtn, isDarkMode && styles.toggleBtnActive]} onPress={toggleDarkMode}>
 <Text style={styles.toggleBtnText}>{isDarkMode ? 'ON' : 'OFF'}</Text>
+</TouchableOpacity>
+</View>
+<View style={styles.settingItem}>
+<Text style={[styles.settingLabel, isDarkMode && styles.textDark]}>디버그 모드</Text>
+<TouchableOpacity style={[styles.toggleBtn, debugMode && styles.toggleBtnActive]} onPress={toggleDebugMode}>
+<Text style={styles.toggleBtnText}>{debugMode ? 'ON' : 'OFF'}</Text>
 </TouchableOpacity>
 </View>
 <View style={styles.settingItemVertical}>
