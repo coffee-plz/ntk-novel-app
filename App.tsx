@@ -413,9 +413,62 @@ var c = mix((i ^ o) >>> 0), l = mix((a ^ s ^ c) >>> 0), u = mix((o ^ l) >>> 0), 
 return hex8(c) + hex8(l) + hex8(u) + hex8(d);
 }
 function htmlToText(s) {
-return String(s).replace(/<br\\s*\\/?>/gi, '\\n').replace(/<\\/p>/gi, '\\n\\n')
-.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-.replace(/\\n{3,}/g, '\\n\\n').trim();
+    var doc = new DOMParser().parseFromString(
+        String(s || ''),
+        'text/html'
+    );
+
+    var root = doc.body;
+
+    // 불필요한 요소 제거
+    var unwanted = root.querySelectorAll(
+        'script, style, noscript, svg, canvas'
+    );
+
+    for (var i = unwanted.length - 1; i >= 0; i--) {
+        unwanted[i].remove();
+    }
+
+    function walk(node) {
+        if (!node) return '';
+
+        // 텍스트 노드
+        if (node.nodeType === 3) {
+            return node.nodeValue || '';
+        }
+
+        if (node.nodeType !== 1 && node.nodeType !== 11) {
+            return '';
+        }
+
+        var tag = node.nodeType === 1
+            ? String(node.tagName).toUpperCase()
+            : '';
+
+        if (tag === 'BR') return '\\n';
+
+        var result = '';
+
+        for (
+            var child = node.firstChild;
+            child;
+            child = child.nextSibling
+        ) {
+            result += walk(child);
+        }
+
+        if (/^(P|DIV|SECTION|ARTICLE|LI|BLOCKQUOTE|H[1-6])$/.test(tag)) {
+            result += '\\n\\n';
+        }
+
+        return result;
+    }
+
+    return walk(root)
+        .replace(/\\u00a0/g, ' ')
+        .replace(/[ \\t]+\\n/g, '\\n')
+        .replace(/\\n{3,}/g, '\\n\\n')
+        .trim();
 }
 function bodyToText(b) {
 if (!b) return '';
