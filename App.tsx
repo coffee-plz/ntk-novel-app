@@ -342,6 +342,12 @@ function finish(result) {
 if (sent) return;
 sent = true;
 if (timer) clearInterval(timer);
+try {
+if (window.__netLog && !window.__netSent) {
+window.__netSent = true;
+window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'netLog', log: window.__netLog }));
+}
+} catch (e) {}
 var text = result && result.text ? result.text : '';
 if (text.length < 20) {
 window.ReactNativeWebView.postMessage(JSON.stringify({
@@ -375,6 +381,117 @@ return;
 }
 if (checks >= 40) finish(result);
 }, 250);
+})(); true;`
+// 북코 본문은 data-page props에 없고, 페이지의 bodyTicket으로 POST /_eb/{episode.id} 를 호출해 받는다.
+// 요청에는 서명 p = KID + '.' + gJ(KEY, ticket) 이 필요하다. KID/KEY는 사이트 번들(app-*.js)의 VITE_BK_BODY_KID / VITE_BK_BODY_K 값이며,
+// 사이트가 재빌드되어 값이 바뀌면 409가 오고, 이때 번들에서 새 값을 읽어 자동으로 갱신한다.
+const BOOKKOR_DEFAULT_KID = '933d2d7f'
+const BOOKKOR_DEFAULT_KEY = '0d517ad14f5b43f7192545ba1c48843c57707671961ac8d0469e5cd5ffd9d9a9'
+const makeFetchBodyInertiaFastJS = (href: string, kid: string, key: string) => `(function() {
+var KID = ${JSON.stringify(kid)};
+var KEY = ${JSON.stringify(key)};
+function rotl(e, t) { return ((e << t) | (e >>> (32 - t))) >>> 0; }
+function mix(e) {
+e = (e ^ (e >>> 16)) >>> 0; e = Math.imul(e, 2246822507) >>> 0;
+e = (e ^ (e >>> 13)) >>> 0; e = Math.imul(e, 3266489909) >>> 0;
+return (e ^ (e >>> 16)) >>> 0;
+}
+function hex8(e) { return (e >>> 0).toString(16).padStart(8, '0'); }
+function gJ(key, ticket) {
+var n = key + '|' + ticket, r = n.length;
+var i = (2654435769 ^ r) >>> 0, a = 2246822507, o = 3266489909, s = 668265263;
+for (var x = 0; x < 2; x++) {
+for (var y = 0; y < r; y++) {
+var t = n.charCodeAt(y) & 255;
+i = Math.imul((i ^ t) >>> 0, 16777619) >>> 0;
+a = Math.imul((rotl(a, 5) ^ t) >>> 0, 1540483477) >>> 0;
+o = Math.imul((o + t + (i >>> 3)) >>> 0, 461845907) >>> 0;
+s = Math.imul((rotl((s ^ a) >>> 0, 13) ^ t) >>> 0, 3432918353) >>> 0;
+}
+}
+var c = mix((i ^ o) >>> 0), l = mix((a ^ s ^ c) >>> 0), u = mix((o ^ l) >>> 0), d = mix((s ^ i ^ u) >>> 0);
+return hex8(c) + hex8(l) + hex8(u) + hex8(d);
+}
+function htmlToText(s) {
+return String(s).replace(/<br\\s*\\/?>/gi, '\\n').replace(/<\\/p>/gi, '\\n\\n')
+.replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+.replace(/\\n{3,}/g, '\\n\\n').trim();
+}
+function bodyToText(b) {
+if (!b) return '';
+if (typeof b.html === 'string') return htmlToText(b.html);
+if (typeof b.text === 'string') return b.text.trim();
+return '';
+}
+function xsrf() {
+var m = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/);
+return m ? decodeURIComponent(m[1]) : '';
+}
+function fallback(reason, info) {
+window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'readerFallback', href: ${JSON.stringify(href)}, reason: reason, info: info || null }));
+}
+function postBody(epId, ticket, kid, key) {
+var headers = { 'Content-Type': 'application/json', 'Accept': 'application/json, text/plain, */*', 'X-Requested-With': 'XMLHttpRequest' };
+var xs = xsrf();
+if (xs) headers['X-XSRF-TOKEN'] = xs;
+return fetch('/_eb/' + epId, { method: 'POST', credentials: 'same-origin', headers: headers, body: JSON.stringify({ t: ticket, p: kid + '.' + gJ(key, ticket) }) })
+.then(function(r) { return r.text().then(function(t) { return { status: r.status, text: t }; }); });
+}
+function parseResult(res) {
+var text = '';
+try { text = bodyToText((JSON.parse(res.text) || {}).body); } catch (e) {}
+return text;
+}
+function refreshKeys(html) {
+var doc = new DOMParser().parseFromString(html, 'text/html');
+var src = Array.from(doc.querySelectorAll('script[src]')).map(function(s) { return s.getAttribute('src'); })
+.filter(function(u) { return u && u.indexOf('/build/') >= 0; })[0];
+if (!src) return Promise.resolve(null);
+return fetch(new URL(src, location.href).href).then(function(r) { return r.text(); }).then(function(t) {
+var k = /VITE_BK_BODY_K:\`([0-9a-f]+)\`/.exec(t);
+var id = /VITE_BK_BODY_KID:\`([^\`]+)\`/.exec(t);
+return k && id ? { kid: id[1], k: k[1] } : null;
+}).catch(function() { return null; });
+}
+fetch(${JSON.stringify(href)}, { headers: { 'Accept': 'text/html' }, credentials: 'same-origin' })
+.then(function(r) { return r.text(); })
+.then(function(html) {
+var doc = new DOMParser().parseFromString(html, 'text/html');
+var el = doc.querySelector('script[data-page]');
+var props = null;
+try { props = el ? JSON.parse(el.textContent).props : null; } catch (e) {}
+var epId = props && props.episode && props.episode.id;
+var ticket = props && props.bodyTicket;
+var info = { href: ${JSON.stringify(href)}, propsKeys: props ? Object.keys(props).join(',') : '(no data-page)', episodeId: epId || null, hasTicket: !!ticket };
+function done(text) {
+window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: text }));
+}
+var inlineText = bodyToText(props && props.episode && props.episode.body);
+if (inlineText.length >= 80) { done(inlineText); return; }
+if (!epId || !ticket) { fallback('no-ticket', info); return; }
+return postBody(epId, ticket, KID, KEY).then(function(res) {
+var text = parseResult(res);
+if (text.length >= 80) { done(text); return; }
+info.status = res.status;
+info.respPreview = res.text.slice(0, 200);
+if (res.status !== 409 && res.status !== 419) { fallback('eb-short:' + text.length, info); return; }
+return refreshKeys(html).then(function(nk) {
+if (!nk || (nk.kid === KID && nk.k === KEY)) { info.keysChanged = false; fallback('eb-rejected', info); return; }
+return postBody(epId, ticket, nk.kid, nk.k).then(function(res2) {
+var text2 = parseResult(res2);
+if (text2.length >= 80) {
+window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'bkKeys', kid: nk.kid, k: nk.k }));
+done(text2);
+return;
+}
+info.status2 = res2.status;
+info.respPreview2 = res2.text.slice(0, 200);
+fallback('eb-rejected-after-refresh', info);
+});
+});
+});
+})
+.catch(function(e) { fallback(String(e && e.message || e), null); });
 })(); true;`
 const makeFetchNovelInfoInertiaJS = (slug: string, errorType: string = 'error') => `(function() {
 fetch('/' + encodeURIComponent(${JSON.stringify(slug)}), { headers: { 'Accept': 'text/html' } })
@@ -497,6 +614,47 @@ if (!exists) window.__novelCapturedShadowRoots.push({ host: all[i], root: all[i]
 }
 }
 collectOpenRoots(document);
+} catch (e) {}
+})();
+(function() {
+try {
+if (window.__netHooked) return;
+window.__netHooked = true;
+window.__netLog = [];
+function skip(u) { return /\\.(png|jpe?g|gif|webp|svg|css|woff2?|ico|js)(\\?|$)/i.test(u || ''); }
+function push(e) { if (window.__netLog.length < 60) window.__netLog.push(e); }
+var of = window.fetch;
+if (of) {
+window.fetch = function(input, init) {
+var url = typeof input === 'string' ? input : ((input && input.url) || '');
+var method = (init && init.method) || (input && input.method) || 'GET';
+var body = init && typeof init.body === 'string' ? init.body.slice(0, 200) : '';
+var p = of.apply(this, arguments);
+if (!skip(url)) {
+p.then(function(r) {
+try {
+r.clone().text().then(function(t) {
+push({ t: 'fetch', m: method, url: String(url).slice(0, 200), body: body, status: r.status, len: t.length, preview: t.slice(0, 80) });
+});
+} catch (e) {}
+}).catch(function() {});
+}
+return p;
+};
+}
+var oo = XMLHttpRequest.prototype.open;
+var os = XMLHttpRequest.prototype.send;
+XMLHttpRequest.prototype.open = function(m, u) { this.__m = m; this.__u = String(u); return oo.apply(this, arguments); };
+XMLHttpRequest.prototype.send = function(b) {
+var x = this;
+x.addEventListener('load', function() {
+if (skip(x.__u)) return;
+var t = '';
+try { t = typeof x.responseText === 'string' ? x.responseText : ''; } catch (e) {}
+push({ t: 'xhr', m: x.__m, url: String(x.__u).slice(0, 200), body: typeof b === 'string' ? b.slice(0, 200) : '', status: x.status, len: t.length, preview: t.slice(0, 80) });
+});
+return os.apply(this, arguments);
+};
 } catch (e) {}
 })(); true;
 `
@@ -1191,6 +1349,9 @@ const favRefreshTotalRef = useRef(0)
 const autoFavRefreshedRef = useRef(false)
 const [favRefreshProgress, setFavRefreshProgress] = useState<{ done: number, total: number } | null>(null)
 const readerUrlRef = useRef<string>('')
+const bodyDbgShownRef = useRef(false)
+const bodyDbgInfoRef = useRef<any>(null)
+const bkKeysRef = useRef({ kid: BOOKKOR_DEFAULT_KID, k: BOOKKOR_DEFAULT_KEY })
 const [showReaderUI, setShowReaderUI] = useState(true)
 const [contentHeight, setContentHeight] = useState(0)
 const [scrollViewHeight, setScrollViewHeight] = useState(0)
@@ -1845,6 +2006,25 @@ if (msg.type === 'debug') {
 if (debugMode) openDebugModal(msg.html)
 return
 }
+if (msg.type === 'netLog') {
+if (debugMode && !bodyDbgShownRef.current) {
+bodyDbgShownRef.current = true
+openDebugModal(JSON.stringify({ stage: 'body-network-log', fast: bodyDbgInfoRef.current, net: msg.log }))
+}
+return
+}
+if (msg.type === 'bkKeys') {
+if (msg.kid && msg.k) bkKeysRef.current = { kid: String(msg.kid), k: String(msg.k) }
+return
+}
+if (msg.type === 'readerFallback') {
+if (step !== 'loading') return
+if (debugMode && msg.info) bodyDbgInfoRef.current = msg.info
+const fbUrl = msg.href.startsWith('http') ? msg.href : `${baseDomain}${msg.href.startsWith('/') ? '' : '/'}${msg.href}`
+readerUrlRef.current = fbUrl
+setClearCacheKey(prev => prev + 1)
+return
+}
 if (msg.type === 'novels') {
 const newNovels = (msg.data.novels || []).map((novel: Novel) => ({ ...novel, sourceSiteId: activeSiteId }))
 setIsRefreshing(false)
@@ -2254,6 +2434,13 @@ listScrollRef.current?.scrollToOffset({ offset: savedScrollOffset.current, anima
 }, 50)
 }
 const startBodyLoad = (episode: Episode) => {
+if (isInertia) {
+readerUrlRef.current = ''
+setTimeout(() => {
+webviewRef.current?.injectJavaScript(makeFetchBodyInertiaFastJS(episode.href, bkKeysRef.current.kid, bkKeysRef.current.k))
+}, 50)
+return
+}
 const url = episode.href.startsWith('http')
 ? episode.href
 : `${baseDomain}${episode.href.startsWith('/') ? '' : '/'}${episode.href}`
