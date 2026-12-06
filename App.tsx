@@ -9,7 +9,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import Slider from '@react-native-community/slider'
 import JSZip from 'jszip'
 const { width, height } = Dimensions.get('window');
-interface Novel { id: string; title: string; author: string; status: string; episodeCount: number; genre: string; thumbnailUrl: string; platform: string; paid: string; updatedAt?: string; badges?: string[]; sourceSiteId?: string }
+interface Novel { id: string; title: string; author: string; status: string; episodeCount: number; episodeLabel?: string; genre: string; thumbnailUrl: string; platform: string; paid: string; updatedAt?: string; badges?: string[]; sourceSiteId?: string }
 interface Episode { id: string; num: string; title: string; date: string; href: string; paid: 'free' | 'partial' | 'paid' | ''; platform: string }
 interface NovelDetail { description: string; tags: string; thumbnail: string; }
 type FilterState = 'none' | 'include' | 'exclude'
@@ -94,6 +94,7 @@ return {
   author: '',
   status: done ? 'completed' : '',
   episodeCount: episodeCount,
+  episodeLabel: lastEp.trim(),
   genre: genres.join(', '),
   badges: badges,
   thumbnailUrl: th,
@@ -132,7 +133,7 @@ return {
 id: String(id),
 href: base + '/' + epSlug,
 num: String(num),
-title: title.replace(/^\\s*\\d+\\s*화\\s*/, '') || title,
+title: String(title).trim(),
 date: String(date).slice(0, 10),
 paid: 'free',
 platform: ''
@@ -188,37 +189,192 @@ window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: S
 });
 })(); true;`
 const makeFetchBodyInertiaJS = (href: string) => `(function() {
-fetch(${JSON.stringify(href)}, { headers: { 'Accept': 'text/html' } })
-.then(function(r) { return r.text(); })
-.then(function(html) {
-var doc = new DOMParser().parseFromString(html, 'text/html');
-var art = doc.querySelector('article.novel-reader');
-var text = '';
-if (art) {
-text = Array.from(art.querySelectorAll('p'))
-.map(function(p) { return (p.textContent || '').replace(/\\u00a0/g, ' ').trim(); })
-.filter(function(t) { return t.length > 0; })
-.join('\\n\\n');
-if (!text) text = (art.textContent || '').trim();
+var sent = false;
+var checks = 0;
+var stableCount = 0;
+var previousText = '';
+var cachedTarget = null;
+var timer = null;
+var targetHref = ${JSON.stringify(href)};
+function cleanText(value) {
+return String(value || '').replace(/\\u00a0/g, ' ').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
 }
-if (text.length < 10 && !window.__bkDbg) {
-window.__bkDbg = true;
-var el = doc.querySelector('script[data-page]');
-var keys = '';
-try { keys = Object.keys(JSON.parse(el.textContent).props).join(','); } catch (e) {}
+// 기존 뉴토끼 EPUB 추출기와 같은 방식으로 BR 및 문단 경계를 보존한다.
+function walkText(node) {
+if (!node) return '';
+if (node.nodeType === 3) return node.nodeValue || '';
+if (node.nodeType !== 1 && node.nodeType !== 11) return '';
+var tag = node.nodeType === 1 ? String(node.tagName || '').toUpperCase() : '';
+if (/^(SCRIPT|STYLE|NOSCRIPT|SVG|CANVAS|BUTTON|INPUT|TEXTAREA|SELECT|NAV|HEADER|FOOTER|ASIDE)$/.test(tag)) return '';
+if (tag === 'BR') return '\\n';
+var out = '';
+for (var child = node.firstChild; child; child = child.nextSibling) out += walkText(child);
+if (/^(P|DIV|SECTION|ARTICLE|LI|BLOCKQUOTE|H[1-6])$/.test(tag)) out += '\\n';
+return out;
+}
+function elementText(element) {
+if (!element) return '';
+var clone = element.cloneNode(true);
+var removeSelectors = 'script,style,noscript,svg,canvas,button,input,textarea,select,nav,header,footer,aside,[role="navigation"],[role="button"],.header,.footer,.navbar,.navigation,.toolbar,.menu,.sidebar,.comment,.comments,.recommend,.recommendation,.banner,.ad,.ads,.pagination,.breadcrumb,.share,.social,.episode-list,.episode-navigation,.episode-list-wrapper';
+try {
+var unwanted = clone.querySelectorAll(removeSelectors);
+for (var i = unwanted.length - 1; i >= 0; i--) {
+if (unwanted[i] && unwanted[i].parentNode) unwanted[i].parentNode.removeChild(unwanted[i]);
+}
+} catch (e) {}
+return cleanText(walkText(clone));
+}
+function paragraphText(element) {
+var paragraphs = element.querySelectorAll('p');
+var lines = [];
+for (var i = 0; i < paragraphs.length; i++) {
+var paragraph = paragraphs[i];
+try {
+if (paragraph.closest('nav,header,footer,aside,[role=\"navigation\"],.header,.footer,.navbar,.navigation,.toolbar,.menu,.sidebar,.comment,.comments,.recommend,.recommendation,.banner,.ad,.ads,.pagination,.breadcrumb,.share,.social,.episode-list,.episode-navigation,.episode-list-wrapper')) continue;
+} catch (e) {}
+var line = elementText(paragraph);
+if (line.length) lines.push(line);
+}
+return { text: lines.join('\\n\\n'), count: lines.length };
+}
+function depthOf(element) {
+var depth = 0;
+for (var node = element; node && node.parentElement; node = node.parentElement) depth++;
+return depth;
+}
+function inspectDocument(doc) {
+if (!doc || !doc.querySelectorAll) return { text: '', selector: '', paragraphs: 0, score: 0 };
+var selectors = [
+'article.novel-reader', '[class*="episode-content"]', '[id*="episode-content"]',
+'[class*="reader-content"]', '[id*="reader-content"]',
+'[class*="novel-content"]', '[id*="novel-content"]',
+'[class*="chapter-content"]', '[id*="chapter-content"]',
+'[class*="prose"]', '.ql-editor', 'article', 'main', '[role="main"]'
+];
+var nodes = [];
+for (var s = 0; s < selectors.length; s++) {
+try {
+var found = doc.querySelectorAll(selectors[s]);
+for (var j = 0; j < found.length && nodes.length < 120; j++) {
+var node = found[j];
+if (node && nodes.indexOf(node) === -1) nodes.push(node);
+}
+} catch (e) {}
+}
+var best = { text: '', selector: '', paragraphs: 0, score: 0, depth: -1, element: null };
+for (var n = 0; n < nodes.length; n++) {
+var candidate = nodes[n];
+var cls = typeof candidate.className === 'string' ? candidate.className : '';
+var ident = candidate.id || '';
+if (/comment|recommend|sidebar|footer|header|menu|nav|list|pagination|related|episode-list|banner|advert/i.test(cls + ' ' + ident)) continue;
+var extracted = paragraphText(candidate);
+if (extracted.count < 2 || extracted.text.length < 80) continue;
+var tag = String(candidate.tagName || '').toLowerCase();
+var depth = depthOf(candidate);
+// 같은 문단을 포함하는 상위 래퍼보다 실제 본문에 가까운 작은 컨테이너를 우선한다.
+var score = extracted.text.length + Math.min(extracted.count, 100) * 12;
+if (/reader|episode|chapter|novel|content|prose|body/i.test(cls + ' ' + ident)) score += 180;
+if (tag === 'article' || tag === 'main') score += 80;
+var childTextLength = 0;
+try {
+var directText = '';
+for (var c = candidate.firstChild; c; c = c.nextSibling) {
+if (c.nodeType === 3) directText += c.nodeValue || '';
+}
+childTextLength = directText.trim().length;
+} catch (e) {}
+score -= childTextLength * 2;
+if (score > best.score || (score === best.score && depth > best.depth)) {
+best = {
+text: extracted.text,
+selector: tag + (ident ? '#' + ident : '') + (cls ? '.' + cls.trim().replace(/\\s+/g, '.') : ''),
+paragraphs: extracted.count,
+score: score,
+depth: depth,
+element: candidate
+};
+}
+}
+// 문단 태그가 없는 사이트의 제한적 대체 경로. body 전체는 절대 추출하지 않는다.
+if (best.text.length < 80) {
+var fallbackSelectors = ['[class*="reader"]', '[id*="reader"]', '[class*="episode"]', '[id*="episode"]', '[class*="chapter"]', '[id*="chapter"]', '[class*="content"]', '[id*="content"]', '.prose'];
+for (var f = 0; f < fallbackSelectors.length; f++) {
+try {
+var fallbackNodes = doc.querySelectorAll(fallbackSelectors[f]);
+for (var k = 0; k < fallbackNodes.length && k < 20; k++) {
+var fallbackNode = fallbackNodes[k];
+var fallbackText = elementText(fallbackNode);
+if (fallbackText.length > best.text.length && fallbackText.length > 100) {
+best = { text: fallbackText, selector: fallbackSelectors[f], paragraphs: 0, score: fallbackText.length, depth: depthOf(fallbackNode), element: fallbackNode };
+}
+}
+} catch (e) {}
+}
+}
+return best;
+}
+function extractBest() {
+// 본문 컨테이너를 한 번 찾으면 이후에는 전체 DOM을 다시 훑지 않는다.
+if (cachedTarget && cachedTarget.isConnected) {
+var cached = paragraphText(cachedTarget);
+if (cached.text.length >= 80) {
+return { text: cached.text, selector: 'cached-reader', paragraphs: cached.count, score: cached.text.length, element: cachedTarget };
+}
+} else {
+cachedTarget = null;
+}
+var docs = [document];
+try {
+var frames = document.querySelectorAll('iframe');
+for (var i = 0; i < frames.length; i++) {
+try { if (frames[i].contentDocument) docs.push(frames[i].contentDocument); } catch (e) {}
+}
+} catch (e) {}
+var best = { text: '', selector: '', paragraphs: 0, score: 0, element: null };
+for (var d = 0; d < docs.length; d++) {
+var result = inspectDocument(docs[d]);
+if (result.score > best.score) best = result;
+}
+if (best.element && best.text.length >= 80) cachedTarget = best.element;
+return best;
+}
+function finish(result) {
+if (sent) return;
+sent = true;
+if (timer) clearInterval(timer);
+var text = result && result.text ? result.text : '';
+if (text.length < 20) {
 window.ReactNativeWebView.postMessage(JSON.stringify({
 type: 'debug',
-html: '[inertia-body] href=' + ${JSON.stringify(href)} + '\\nhasArticle=' + !!art + ' propsKeys=' + keys + '\\n\\n' + html.slice(0, 3000)
+html: '[inertia-epub-style-extraction-failed]\\n' + JSON.stringify({
+url: location.href,
+expectedUrl: targetHref,
+readyState: document.readyState,
+bodyTextLength: document.body ? String(document.body.innerText || document.body.textContent || '').length : 0,
+selector: result && result.selector || '',
+paragraphs: result && result.paragraphs || 0,
+textLength: text.length
+}, null, 2)
 }));
 }
 window.ReactNativeWebView.postMessage(JSON.stringify({
 type: 'reader',
-text: text.length >= 10 ? text : '본문을 불러오지 못했습니다.'
+text: text.length >= 20 ? text : '본문을 불러오지 못했습니다.'
 }));
-})
-.catch(function(e) {
-window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: String(e.message || e) }));
-});
+}
+timer = setInterval(function() {
+checks++;
+var result = extractBest();
+var text = result.text || '';
+if (text.length >= 80 && text === previousText) stableCount++;
+else stableCount = 0;
+previousText = text;
+if (text.length >= 80 && stableCount >= 1) {
+finish(result);
+return;
+}
+if (checks >= 40) finish(result);
+}, 250);
 })(); true;`
 const makeFetchNovelInfoInertiaJS = (slug: string, errorType: string = 'error') => `(function() {
 fetch('/' + encodeURIComponent(${JSON.stringify(slug)}), { headers: { 'Accept': 'text/html' } })
@@ -2088,14 +2244,9 @@ listScrollRef.current?.scrollToOffset({ offset: savedScrollOffset.current, anima
 }, 50)
 }
 const startBodyLoad = (episode: Episode) => {
-if (isInertia) {
-readerUrlRef.current = ''
-setTimeout(() => {
-webviewRef.current?.injectJavaScript(makeFetchBodyInertiaJS(episode.href))
-}, 50)
-return
-}
-const url = episode.href.startsWith('http') ? episode.href : `${baseDomain}${episode.href}`
+const url = episode.href.startsWith('http')
+? episode.href
+: `${baseDomain}${episode.href.startsWith('/') ? '' : '/'}${episode.href}`
 readerUrlRef.current = url
 setClearCacheKey(prev => prev + 1)
 }
@@ -2474,8 +2625,20 @@ originWhitelist={['*']}
 userAgent={webViewCustomUA}
 onNavigationStateChange={onNavigationStateChange}
 onMessage={onMessage}
-onLoadEnd={() => {
+onLoadEnd={(event) => {
 const currentUrl = readerUrlRef.current
+const loadedUrl = event?.nativeEvent?.url || ''
+if (isInertia && currentUrl && loadedUrl) {
+const pathOf = (url: string) => url.replace(/^https?:\/\/[^/]+/, '').split(/[?#]/)[0] || '/'
+if (pathOf(currentUrl) === pathOf(loadedUrl)) {
+setTimeout(() => {
+if (readerUrlRef.current === currentUrl) {
+webviewRef.current?.injectJavaScript(makeFetchBodyInertiaJS(currentUrl))
+}
+}, 350)
+}
+return
+}
 if (currentUrl && /\/novel\/[^/?#]+\/[^/?#]+/.test(currentUrl)) {
 setTimeout(() => {
 webviewRef.current?.injectJavaScript(READER_DIAGNOSTIC_JS)
@@ -3110,7 +3273,7 @@ return (
 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
 {isRead && <Text style={styles.readDot}>●</Text>}
 <Text style={[styles.novelTitle, isDarkMode && styles.textDark, isLastRead && styles.readNovelTitle, { flex: 1 }]}>
-{item.num} {item.title}
+{isInertia ? (item.title.trim() === '외전' ? `${item.title.trim()} ${item.num}` : (item.title.trim() || item.num)) : `${item.num} ${item.title}`}
 </Text>
 {paidLabel && (
 <View style={[styles.paidBadge, paidStyle]}>
@@ -3479,7 +3642,7 @@ style={StyleSheet.absoluteFill}
 </View>
 <Text numberOfLines={2} style={[styles.thumbTitle, isDarkMode && styles.textDark]}>{item.title}</Text>
 <Text numberOfLines={1} style={{ fontSize: 10, color: isDarkMode ? '#AAA' : '#777', marginTop: 2 }}>
-{item.episodeCount ? `${item.episodeCount}화` : ''}
+{item.episodeLabel || (item.episodeCount ? `${item.episodeCount}화` : '')}
 </Text>
 </TouchableOpacity>
 )
@@ -3506,7 +3669,7 @@ return (
 </Text>
 ) : (
 <Text style={[styles.novelAuthor, isDarkMode && styles.textDarkGrey]}>
-{[item.author, item.genre, item.episodeCount ? `${item.episodeCount}화` : ''].filter(Boolean).join(' · ')}
+{[item.author, item.genre, item.episodeLabel || (item.episodeCount ? `${item.episodeCount}화` : '')].filter(Boolean).join(' · ')}
 </Text>
 )}
 {item.platform ? <Text style={styles.platformTag}>{item.platform}</Text> : null}
