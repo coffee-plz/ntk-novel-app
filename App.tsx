@@ -638,37 +638,7 @@ try { return new URL(s, location.origin).href; } catch (e) { return s; }
 return s;
 }
 `
-const INJECTED_BEFORE_CONTENT = `
-(function() {
-try {
-window.__novelExtractorPassive = true;
-window.__novelCapturedShadowRoots = window.__novelCapturedShadowRoots || [];
-var originalAttachShadow = Element.prototype.attachShadow;
-if (!Element.prototype.__novelAttachShadowPatched) {
-Element.prototype.attachShadow = function(init) {
-var root = originalAttachShadow.call(this, init);
-try {
-window.__novelCapturedShadowRoots.push({ host: this, root: root, mode: init && init.mode ? init.mode : 'open' });
-} catch (e) {}
-return root;
-};
-Element.prototype.__novelAttachShadowPatched = true;
-}
-function collectOpenRoots(node) {
-if (!node || !node.querySelectorAll) return;
-var all = node.querySelectorAll('*');
-for (var i = 0; i < all.length; i++) {
-try {
-if (all[i].shadowRoot) {
-var exists = window.__novelCapturedShadowRoots.some(function(x) { return x.root === all[i].shadowRoot; });
-if (!exists) window.__novelCapturedShadowRoots.push({ host: all[i], root: all[i].shadowRoot, mode: 'open' });
-}
-} catch (e) {}
-}
-}
-collectOpenRoots(document);
-} catch (e) {}
-})();
+const NETWORK_DIAGNOSTICS = `
 (function() {
 try {
 if (window.__netHooked) return;
@@ -710,6 +680,41 @@ return os.apply(this, arguments);
 };
 } catch (e) {}
 })(); true;
+`
+const INJECTED_BEFORE_CONTENT = (enableNetworkLogging: boolean) => `
+
+(function() {
+try {
+window.__novelExtractorPassive = true;
+window.__novelCapturedShadowRoots = window.__novelCapturedShadowRoots || [];
+var originalAttachShadow = Element.prototype.attachShadow;
+if (!Element.prototype.__novelAttachShadowPatched) {
+Element.prototype.attachShadow = function(init) {
+var root = originalAttachShadow.call(this, init);
+try {
+window.__novelCapturedShadowRoots.push({ host: this, root: root, mode: init && init.mode ? init.mode : 'open' });
+} catch (e) {}
+return root;
+};
+Element.prototype.__novelAttachShadowPatched = true;
+}
+function collectOpenRoots(node) {
+if (!node || !node.querySelectorAll) return;
+var all = node.querySelectorAll('*');
+for (var i = 0; i < all.length; i++) {
+try {
+if (all[i].shadowRoot) {
+var exists = window.__novelCapturedShadowRoots.some(function(x) { return x.root === all[i].shadowRoot; });
+if (!exists) window.__novelCapturedShadowRoots.push({ host: all[i], root: all[i].shadowRoot, mode: 'open' });
+}
+} catch (e) {}
+}
+}
+collectOpenRoots(document);
+} catch (e) {}
+})();
+${enableNetworkLogging ? NETWORK_DIAGNOSTICS : ''}
+true;
 `
 const EXTRACT_OPENED_SHADOW_JS = `
 (function() {
@@ -1342,6 +1347,7 @@ export default function App() {
 const webviewRef = useRef<any>(null)
 const readerWebviewRef = useRef<any>(null)
 const readerScrollRef = useRef<any>(null)
+const readingPositionSaveTimerRef = useRef<any>(null)
 const [step, setStep] = useState<'auth' | 'list' | 'loading' | 'episodes' | 'reader'>('auth')
 const [showChallenge, setShowChallenge] = useState(false)
 const [novels, setNovels] = useState<Novel[]>([])
@@ -1578,6 +1584,20 @@ const storageKey = sk(`SAVED_POS_${selectedNovel.id}_${selectedEpisode.id}`);
 try {
 await AsyncStorage.setItem(storageKey, String(yOffset));
 } catch (e) { console.log(e); }
+};
+const scheduleReadingPositionSave = (yOffset: number) => {
+if (readingPositionSaveTimerRef.current) clearTimeout(readingPositionSaveTimerRef.current);
+readingPositionSaveTimerRef.current = setTimeout(() => {
+readingPositionSaveTimerRef.current = null;
+saveReadingPosition(yOffset);
+}, 700);
+};
+const flushReadingPositionSave = (yOffset: number) => {
+if (readingPositionSaveTimerRef.current) {
+clearTimeout(readingPositionSaveTimerRef.current);
+readingPositionSaveTimerRef.current = null;
+}
+saveReadingPosition(yOffset);
 };
 const loadReadingPosition = async () => {
 if (!selectedNovel || !selectedEpisode) return;
@@ -2895,7 +2915,7 @@ webviewRef.current?.injectJavaScript(READER_DIAGNOSTIC_JS)
 }, 1200)
 }
 }}
-injectedJavaScriptBeforeContentLoaded={INJECTED_BEFORE_CONTENT}
+injectedJavaScriptBeforeContentLoaded={INJECTED_BEFORE_CONTENT(debugMode)}
 />
 </Animated.View>
 <Modal visible={showGenreModal} animationType="slide" presentationStyle="pageSheet">
@@ -3158,7 +3178,13 @@ scrollEventThrottle={16}
 onScroll={(event) => {
 handleScrollEvent(event);
 const yOffset = event.nativeEvent.contentOffset.y;
-saveReadingPosition(yOffset);
+scheduleReadingPositionSave(yOffset);
+}}
+onScrollEndDrag={(event) => {
+flushReadingPositionSave(event.nativeEvent.contentOffset.y);
+}}
+onMomentumScrollEnd={(event) => {
+flushReadingPositionSave(event.nativeEvent.contentOffset.y);
 }}
 onContentSizeChange={(w, h) => setContentHeight(h)}
 onLayout={(e) => setScrollViewHeight(e.nativeEvent.layout.height)}
