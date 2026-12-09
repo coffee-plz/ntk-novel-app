@@ -2,7 +2,8 @@ import { StatusBar } from 'expo-status-bar'
 import * as Clipboard from 'expo-clipboard'
 import * as FileSystem from 'expo-file-system/legacy'
 import * as Sharing from 'expo-sharing'
-import { StyleSheet, View, Text, FlatList, TouchableOpacity, ActivityIndicator, ScrollView, SafeAreaView, Modal, TextInput, Alert, Dimensions, Animated, Image } from 'react-native'
+import { StyleSheet, View, Text, FlatList, TouchableOpacity, ActivityIndicator, ScrollView, Modal, TextInput, Alert, Dimensions, Animated, Image } from 'react-native'
+import { SafeAreaView, SafeAreaProvider } from 'react-native-safe-area-context'
 import { WebView } from 'react-native-webview'
 import { useRef, useState, useEffect } from 'react'
 import AsyncStorage from '@react-native-async-storage/async-storage'
@@ -2745,6 +2746,7 @@ return found || historyNovel || { id: novelId, title, author: '', status: '', ep
 : novels
 const isReaderWebViewActive = !!readerUrlRef.current && step === 'loading'
 return (
+<SafeAreaProvider>
 <SafeAreaView style={[styles.container, isDarkMode && styles.containerDark]}>
 <StatusBar style={isDarkMode ? "light" : "dark"} />
 <Modal visible={showDebugModal} animationType="slide" presentationStyle="pageSheet">
@@ -4004,6 +4006,7 @@ ListFooterComponent={isMoreLoading && hasMore && (isAuthorSearchMode || novelSta
 </View>
 </View>
 </SafeAreaView>
+</SafeAreaProvider>
 )
 }
 const styles = StyleSheet.create({
