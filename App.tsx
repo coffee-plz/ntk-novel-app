@@ -719,17 +719,33 @@ true;
 `
 const EXTRACT_OPENED_SHADOW_JS = `
 (function() {
-var checkCount = 0;
+// 같은 페이지에 중복 주입되면 이전 인스턴스를 먼저 정리한다(타이머/Observer 누수 방지).
+if (window.__novelExtractorDispose) { try { window.__novelExtractorDispose(); } catch (e) {} }
 var maxWaitMs = 10000;
+var minLength = 100;
+var settleMs = 250;
+var pollMs = 600;
+var startedAt = Date.now();
 var sent = false;
-var apiStarted = false;
 var scanning = false;
 var scanQueued = false;
-var startedAt = Date.now();
-var minLength = 100;
+var apiStarted = false;
+var checkCount = 0;
 var timer = null;
+var timeoutTimer = null;
+var settleTimer = null;
 var mutationObserver = null;
 var observedRoots = [];
+var lastText = '';
+var lastChangeAt = 0;
+function cleanup() {
+if (timer) { clearInterval(timer); timer = null; }
+if (timeoutTimer) { clearTimeout(timeoutTimer); timeoutTimer = null; }
+if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+if (mutationObserver) { try { mutationObserver.disconnect(); } catch (e) {} mutationObserver = null; }
+}
+window.__novelExtractorDispose = function() { sent = true; cleanup(); };
+if (window.__novelReaderSentUrl === location.href) { sent = true; return; }
 function cleanText(text) {
 return (text || '').replace(/\\u00a0/g, ' ').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
 }
@@ -745,6 +761,17 @@ if (host && host.closest && host.closest('article.novel-viewer')) return true;
 }
 return false;
 }
+function walkText(node) {
+if (!node) return '';
+if (node.nodeType === 3) return node.nodeValue || '';
+if (node.nodeType !== 1 && node.nodeType !== 11) return '';
+var tag = node.nodeType === 1 ? String(node.tagName || '').toUpperCase() : '';
+if (tag === 'BR') return '\\n';
+var out = '';
+for (var c = node.firstChild; c; c = c.nextSibling) out += walkText(c);
+if (/^(P|DIV|SECTION|ARTICLE|LI|BLOCKQUOTE|H[1-6])$/.test(tag)) out += '\\n';
+return out;
+}
 function extractRenderedText(rendered) {
 if (!rendered) return '';
 var clone = rendered.cloneNode(true);
@@ -752,27 +779,16 @@ var unwanted = clone.querySelectorAll('.cover-wrapper, .cover-text, img, script,
 for (var u = unwanted.length - 1; u >= 0; u--) {
 if (unwanted[u] && unwanted[u].parentNode) unwanted[u].parentNode.removeChild(unwanted[u]);
 }
-var visibleText = '';
-try { visibleText = cleanText(clone.innerText || ''); } catch (e) {}
-if (visibleText.length > 0) return visibleText;
-function walk(node) {
-if (!node) return '';
-if (node.nodeType === 3) return node.nodeValue || '';
-if (node.nodeType !== 1 && node.nodeType !== 11) return '';
-var tag = node.nodeType === 1 ? String(node.tagName || '').toUpperCase() : '';
-if (tag === 'BR') return '\\n';
-var out = '';
-for (var c = node.firstChild; c; c = c.nextSibling) out += walk(c);
-if (/^(P|DIV|SECTION|ARTICLE|LI|BLOCKQUOTE|H[1-6])$/.test(tag)) out += '\\n';
-return out;
-}
-return cleanText(walk(clone));
+// 문서에 붙지 않은 clone의 innerText는 textContent처럼 동작해 <br>/문단 줄바꿈이 사라질 수 있으므로 walk를 먼저 쓴다.
+var walked = cleanText(walkText(clone));
+if (walked.length > 0) return walked;
+try { return cleanText(clone.innerText || ''); } catch (e) { return ''; }
 }
 function sendReader(text) {
-if (sent || window.__novelReaderSentUrl === location.href) return;
+if (sent) return;
 sent = true;
-if (timer) clearInterval(timer);
-if (mutationObserver) mutationObserver.disconnect();
+cleanup();
+if (window.__novelReaderSentUrl === location.href) return;
 if (text && text.trim().length > 100) window.__novelReaderSentUrl = location.href;
 if (!text || text.trim().length <= 10) {
 var captured = window.__novelCapturedShadowRoots || [];
@@ -823,26 +839,15 @@ observedRoots.push(root);
 } catch (e) {}
 }
 }
-function scanForReader() {
-if (sent || scanning) return;
-scanning = true;
-checkCount++;
-try {
-if (hasReaderContext()) {
+function getBestText() {
 if (typeof window.__novelTTSText === 'string') {
 var ttsText = cleanText(window.__novelTTSText);
-if (ttsText.length > minLength) {
-scanning = false;
-return sendReader(ttsText);
-}
+if (ttsText.length > minLength) return ttsText;
 }
 var content = document.querySelector('#novel_content, .novel-epub-rendered');
 if (content) {
 var domText = cleanText(content.innerText || content.textContent);
-if (domText.length > minLength) {
-scanning = false;
-return sendReader(domText);
-}
+if (domText.length > minLength) return domText;
 }
 var captured = window.__novelCapturedShadowRoots || [];
 var bestText = '';
@@ -860,12 +865,11 @@ for (var p = 0; p < paragraphs.length; p++) {
 var line = cleanText(paragraphs[p].innerText || paragraphs[p].textContent || '');
 if (line) lines.push(line);
 }
-var candidate = cleanText(lines.join('\n'));
+var candidate = cleanText(lines.join('\\n'));
 // 뉴토끼는 회차에 따라 p 문단 또는 i.icon.ion-ios-arrow-up 안에 본문을 넣는다.
 // 두 구조가 함께 존재할 수 있으므로 각각 추출한 뒤 더 긴 결과를 사용한다.
 var rendered = root.querySelector('.novel-epub-rendered');
 if (rendered) {
-// p/i 요소 외에도 렌더링 컨테이너 자체의 텍스트와 <br> 줄바꿈을 추출한다.
 var renderedText = extractRenderedText(rendered);
 if (renderedText.length > candidate.length) candidate = renderedText;
 var textElements = rendered.querySelectorAll('i.icon.ion-ios-arrow-up');
@@ -876,12 +880,30 @@ if (elementText.length > candidate.length) candidate = elementText;
 }
 if (candidate.length > bestText.length) bestText = candidate;
 }
-if (bestText.length > minLength) {
-scanning = false;
-return sendReader(bestText);
+return bestText;
 }
+function scanForReader() {
+if (sent || scanning) return;
+scanning = true;
+checkCount++;
+try {
+if (hasReaderContext()) {
 observeCapturedRoots();
-if (!apiStarted && Date.now() - startedAt >= 600 && typeof fetchNovelTextViaApi === 'function') {
+var text = getBestText();
+if (text.length > minLength) {
+var now = Date.now();
+if (text !== lastText) {
+// 아직 렌더링 중일 수 있으니 값이 바뀔 때마다 안정화 타이머를 다시 건다.
+lastText = text;
+lastChangeAt = now;
+if (settleTimer) clearTimeout(settleTimer);
+settleTimer = setTimeout(scheduleScan, settleMs + 30);
+} else if (now - lastChangeAt >= settleMs) {
+scanning = false;
+sendReader(text);
+return;
+}
+} else if (!apiStarted && Date.now() - startedAt >= 600 && typeof fetchNovelTextViaApi === 'function') {
 apiStarted = true;
 fetchNovelTextViaApi()
 .then(function(resText) {
@@ -889,10 +911,6 @@ if (resText && resText.length > minLength) sendReader(resText);
 })
 .catch(function(e) {});
 }
-}
-if (Date.now() - startedAt >= maxWaitMs) {
-scanning = false;
-return sendReader('');
 }
 } catch (e) {}
 scanning = false;
@@ -912,14 +930,23 @@ observeCapturedRoots();
 scheduleScan();
 });
 if (document.documentElement) {
-mutationObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+// 문서 전체는 childList만 본다(characterData는 광고/카운터 노이즈가 많다).
+mutationObserver.observe(document.documentElement, { childList: true, subtree: true });
 }
 observeCapturedRoots();
 } catch (e) { mutationObserver = null; }
 }
-timer = setInterval(function() {
-scanForReader();
-}, 150);
+// 폴링은 Observer가 놓친 경우를 위한 안전망으로만 쓴다.
+timer = setInterval(scanForReader, pollMs);
+// 타임아웃은 스캔 주기와 무관하게 정확히 동작시킨다.
+timeoutTimer = setTimeout(function() {
+if (sent) return;
+var finalText = lastText;
+if (finalText.length <= minLength && hasReaderContext()) {
+try { finalText = getBestText(); } catch (e) {}
+}
+sendReader(finalText);
+}, maxWaitMs);
 scanForReader();
 })();
 true;
