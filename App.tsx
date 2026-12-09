@@ -720,9 +720,16 @@ true;
 const EXTRACT_OPENED_SHADOW_JS = `
 (function() {
 var checkCount = 0;
-var maxChecks = 50;
+var maxWaitMs = 10000;
 var sent = false;
+var apiStarted = false;
+var scanning = false;
+var scanQueued = false;
+var startedAt = Date.now();
 var minLength = 100;
+var timer = null;
+var mutationObserver = null;
+var observedRoots = [];
 function cleanText(text) {
 return (text || '').replace(/\\u00a0/g, ' ').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
 }
@@ -764,7 +771,8 @@ return cleanText(walk(clone));
 function sendReader(text) {
 if (sent || window.__novelReaderSentUrl === location.href) return;
 sent = true;
-clearInterval(timer);
+if (timer) clearInterval(timer);
+if (mutationObserver) mutationObserver.disconnect();
 if (text && text.trim().length > 100) window.__novelReaderSentUrl = location.href;
 if (!text || text.trim().length <= 10) {
 var captured = window.__novelCapturedShadowRoots || [];
@@ -799,20 +807,42 @@ type: 'reader',
 text: text && text.trim().length > 10 ? text.trim() : '본문을 불러오지 못했습니다.'
 }));
 }
-var timer = setInterval(function() {
-checkCount++;
-if (!hasReaderContext()) {
-if (checkCount >= maxChecks) clearInterval(timer);
-return;
+function observeCapturedRoots() {
+if (!mutationObserver) return;
+var captured = window.__novelCapturedShadowRoots || [];
+for (var i = 0; i < captured.length; i++) {
+var entry = captured[i];
+var root = entry && entry.root ? entry.root : entry;
+if (!root || !root.querySelectorAll) continue;
+if (observedRoots.indexOf(root) !== -1) continue;
+var host = entry && entry.host ? entry.host : null;
+if (host && !(host.closest && host.closest('article.novel-viewer')) && !(root.querySelector && root.querySelector('.novel-epub-rendered'))) continue;
+try {
+mutationObserver.observe(root, { childList: true, subtree: true, characterData: true });
+observedRoots.push(root);
+} catch (e) {}
 }
+}
+function scanForReader() {
+if (sent || scanning) return;
+scanning = true;
+checkCount++;
+try {
+if (hasReaderContext()) {
 if (typeof window.__novelTTSText === 'string') {
-var text = cleanText(window.__novelTTSText);
-if (text.length > minLength) return sendReader(text);
+var ttsText = cleanText(window.__novelTTSText);
+if (ttsText.length > minLength) {
+scanning = false;
+return sendReader(ttsText);
+}
 }
 var content = document.querySelector('#novel_content, .novel-epub-rendered');
 if (content) {
 var domText = cleanText(content.innerText || content.textContent);
-if (domText.length > minLength) return sendReader(domText);
+if (domText.length > minLength) {
+scanning = false;
+return sendReader(domText);
+}
 }
 var captured = window.__novelCapturedShadowRoots || [];
 var bestText = '';
@@ -830,7 +860,7 @@ for (var p = 0; p < paragraphs.length; p++) {
 var line = cleanText(paragraphs[p].innerText || paragraphs[p].textContent || '');
 if (line) lines.push(line);
 }
-var candidate = cleanText(lines.join('\\n'));
+var candidate = cleanText(lines.join('\n'));
 // 뉴토끼는 회차에 따라 p 문단 또는 i.icon.ion-ios-arrow-up 안에 본문을 넣는다.
 // 두 구조가 함께 존재할 수 있으므로 각각 추출한 뒤 더 긴 결과를 사용한다.
 var rendered = root.querySelector('.novel-epub-rendered');
@@ -846,18 +876,51 @@ if (elementText.length > candidate.length) candidate = elementText;
 }
 if (candidate.length > bestText.length) bestText = candidate;
 }
-if (bestText.length > minLength) return sendReader(bestText);
-if (checkCount === 3 && typeof fetchNovelTextViaApi === 'function') {
+if (bestText.length > minLength) {
+scanning = false;
+return sendReader(bestText);
+}
+observeCapturedRoots();
+if (!apiStarted && Date.now() - startedAt >= 600 && typeof fetchNovelTextViaApi === 'function') {
+apiStarted = true;
 fetchNovelTextViaApi()
 .then(function(resText) {
 if (resText && resText.length > minLength) sendReader(resText);
 })
 .catch(function(e) {});
 }
-if (checkCount >= maxChecks) {
-sendReader('');
 }
-}, 200);
+if (Date.now() - startedAt >= maxWaitMs) {
+scanning = false;
+return sendReader('');
+}
+} catch (e) {}
+scanning = false;
+}
+function scheduleScan() {
+if (sent || scanQueued) return;
+scanQueued = true;
+setTimeout(function() {
+scanQueued = false;
+scanForReader();
+}, 50);
+}
+if (typeof MutationObserver !== 'undefined') {
+try {
+mutationObserver = new MutationObserver(function() {
+observeCapturedRoots();
+scheduleScan();
+});
+if (document.documentElement) {
+mutationObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+}
+observeCapturedRoots();
+} catch (e) { mutationObserver = null; }
+}
+timer = setInterval(function() {
+scanForReader();
+}, 150);
+scanForReader();
 })();
 true;
 `;
