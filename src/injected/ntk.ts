@@ -116,13 +116,15 @@ window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e
 });
 })(); true;`
 }
-export const makeFetchEpisodesJS = (novelId: string) => `(function() {
+export const makeFetchEpisodesJS = (novelId: string) => {
+const novelIdLiteral = JSON.stringify(novelId)
+return `(function() {
 ${THUMB_HELPER}
 function parseItem(li) {
 var epNum = li.getAttribute('data-ep') || '';
 var epId = li.getAttribute('data-episode-id') || '';
 var a = li.querySelector('a.novel-ep-link');
-var href = a ? a.getAttribute('href') : ('/novel/${novelId}/' + epId);
+var href = a ? a.getAttribute('href') : ('/novel/' + ${novelIdLiteral} + '/' + epId);
 var gate = a ? a.getAttribute('data-novel-episode-gate') : null;
 var costEl = li.querySelector('.ne-unlock-num');
 var cost = costEl ? (parseInt(costEl.innerText, 10) || 0) : 0;
@@ -137,7 +139,7 @@ paid: paidType,
 platform: ''
 };
 }
-fetch('/novel/${novelId}')
+fetch('/novel/' + encodeURIComponent(${novelIdLiteral}))
 .then(r => r.text())
 .then(html => {
 var parser = new DOMParser();
@@ -165,8 +167,14 @@ data: { info: info, items: items, hasOlder: hasOlder, cursor: cursor }
 window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message }));
 });
 })(); true;`
-export const makeFetchOlderEpisodesJS = (novelId: string, cursor: string) => `(function() {
-fetch('/api/novel/${novelId}/episodes/window?direction=older&cursor=' + encodeURIComponent('${cursor}'), {
+}
+export const makeFetchOlderEpisodesJS = (novelId: string, cursor: string) => {
+const novelIdLiteral = JSON.stringify(novelId)
+const cursorLiteral = JSON.stringify(cursor)
+return `(function() {
+var novelId = ${novelIdLiteral};
+var cursor = ${cursorLiteral};
+fetch('/api/novel/' + encodeURIComponent(novelId) + '/episodes/window?direction=older&cursor=' + encodeURIComponent(cursor), {
 headers: { 'Accept': 'application/json' }
 })
 .then(r => r.json())
@@ -177,7 +185,7 @@ var paidType = (!it.gateMode || it.gateMode === 'none')
 : ((it.cost || 0) > 0 ? 'paid' : 'partial');
 return {
 id: String(it.id),
-href: '/novel/${novelId}/' + it.id,
+href: '/novel/' + encodeURIComponent(novelId) + '/' + encodeURIComponent(String(it.id)),
 num: String(it.number),
 title: it.title || it.episodeLabel || '',
 date: it.publishedAtLabel || '',
@@ -198,9 +206,14 @@ cursor: json.olderCursor || null
 window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: e.message }));
 });
 })(); true;`
-export const makeFetchNovelInfoJS = (novelId: string, errorType: string = 'error') => `(function() {
+}
+export const makeFetchNovelInfoJS = (novelId: string, errorType: string = 'error') => {
+const novelIdLiteral = JSON.stringify(novelId)
+const errorTypeLiteral = JSON.stringify(errorType)
+return `(function() {
 ${THUMB_HELPER}
-fetch('/novel/${novelId}')
+var novelId = ${novelIdLiteral};
+fetch('/novel/' + encodeURIComponent(novelId))
 .then(r => r.text())
 .then(html => {
 var parser = new DOMParser();
@@ -217,7 +230,7 @@ var isDone = !!doc.querySelector('.nv-badge--done, .hero-v2-status--done, .nd-st
 window.ReactNativeWebView.postMessage(JSON.stringify({
 type: 'novelInfo',
 data: {
-id: '${novelId}',
+id: novelId,
 title: doc.querySelector('.nd-title, .hero-v2-title')?.innerText.trim() || '',
 author: doc.querySelector('.nd-author, .hero-v2-author')?.innerText.trim() || '',
 genre: doc.querySelector('.nd-genre, .hero-v2-genre')?.innerText.trim() || '',
@@ -230,9 +243,10 @@ paid: paidType
 }));
 })
 .catch(e => {
-window.ReactNativeWebView.postMessage(JSON.stringify({ type: '${errorType}', id: '${novelId}', message: e.message }));
+window.ReactNativeWebView.postMessage(JSON.stringify({ type: ${errorTypeLiteral}, id: novelId, message: e.message }));
 });
 })(); true;`
+}
 export const makeFetchAuthorSearchJS = (author: string, page: number) => {
 const exactUrl = `/search?q=${encodeURIComponent(author)}&kind=novel&field=author&match=exact&page=${page}`
 const fallbackUrl = `/search?q=${encodeURIComponent(author)}&kind=novel&page=${page}`

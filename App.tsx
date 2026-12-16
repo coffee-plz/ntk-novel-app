@@ -322,9 +322,15 @@ const v = await AsyncStorage.getItem(sk(k, siteId))
 return v ? JSON.parse(v) : fb
 } catch (e) { return fb }
 }
-setReadHistory(await get('novelReadHistory', activeSiteId, {}))
-setReadEpisodes(await get('novelReadEpisodes', activeSiteId, {}))
-setFavorites(await get('novelFavorites', activeSiteId, []))
+const [loadedReadHistory, loadedReadEpisodes, loadedFavorites] = await Promise.all([
+get('novelReadHistory', activeSiteId, {}),
+get('novelReadEpisodes', activeSiteId, {}),
+get('novelFavorites', activeSiteId, [])
+])
+if (cancelled) return
+setReadHistory(loadedReadHistory)
+setReadEpisodes(loadedReadEpisodes)
+setFavorites(loadedFavorites)
 const mergedDownloads: Record<string, any> = {}
 const mergedDownloadEnabled: Record<string, boolean> = {}
 for (const site of sites) {
@@ -747,7 +753,23 @@ Alert.alert("초기화 완료", "보안인증을 다시 시작합니다.")
 }
 const onMessage = (event: any) => {
 try {
+const messageUrl = event?.nativeEvent?.url
+if (typeof messageUrl !== 'string' || !messageUrl) return
+let messageOrigin = ''
+let activeOrigin = ''
+try {
+messageOrigin = new URL(messageUrl).origin
+activeOrigin = new URL(baseDomain).origin
+} catch (e) {
+return
+}
+if (!messageOrigin || messageOrigin !== activeOrigin) return
 const msg = JSON.parse(event.nativeEvent.data)
+if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return
+if (msg.type === 'novels' && (!msg.data || !Array.isArray(msg.data.novels) || !Number.isInteger(msg.page))) return
+if (msg.type === 'episodes' && (!msg.data || !Array.isArray(msg.data.items))) return
+if (msg.type === 'episodesOlder' && (!msg.data || !Array.isArray(msg.data.items))) return
+if (msg.type === 'reader' && typeof msg.text !== 'string') return
 if (msg.type === 'debug') {
 if (debugMode) openDebugModal(msg.html)
 return
@@ -1489,7 +1511,9 @@ domStorageEnabled={true}
 sharedCookiesEnabled={true}
 thirdPartyCookiesEnabled={true}
 cacheEnabled={true}
-originWhitelist={['*']}
+originWhitelist={sites.map(site => {
+try { return `${new URL(site.url).origin}/*` } catch (e) { return '' }
+}).filter(Boolean)}
 userAgent={webViewCustomUA}
 onNavigationStateChange={onNavigationStateChange}
 onMessage={onMessage}
