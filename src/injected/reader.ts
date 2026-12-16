@@ -1,0 +1,596 @@
+export const NETWORK_DIAGNOSTICS = `
+(function() {
+try {
+if (window.__netHooked) return;
+window.__netHooked = true;
+window.__netLog = [];
+function skip(u) { return /\\.(png|jpe?g|gif|webp|svg|css|woff2?|ico|js)(\\?|$)/i.test(u || ''); }
+function push(e) { if (window.__netLog.length < 60) window.__netLog.push(e); }
+var of = window.fetch;
+if (of) {
+window.fetch = function(input, init) {
+var url = typeof input === 'string' ? input : ((input && input.url) || '');
+var method = (init && init.method) || (input && input.method) || 'GET';
+var body = init && typeof init.body === 'string' ? init.body.slice(0, 200) : '';
+var p = of.apply(this, arguments);
+if (!skip(url)) {
+p.then(function(r) {
+try {
+r.clone().text().then(function(t) {
+push({ t: 'fetch', m: method, url: String(url).slice(0, 200), body: body, status: r.status, len: t.length, preview: t.slice(0, 80) });
+});
+} catch (e) {}
+}).catch(function() {});
+}
+return p;
+};
+}
+var oo = XMLHttpRequest.prototype.open;
+var os = XMLHttpRequest.prototype.send;
+XMLHttpRequest.prototype.open = function(m, u) { this.__m = m; this.__u = String(u); return oo.apply(this, arguments); };
+XMLHttpRequest.prototype.send = function(b) {
+var x = this;
+x.addEventListener('load', function() {
+if (skip(x.__u)) return;
+var t = '';
+try { t = typeof x.responseText === 'string' ? x.responseText : ''; } catch (e) {}
+push({ t: 'xhr', m: x.__m, url: String(x.__u).slice(0, 200), body: typeof b === 'string' ? b.slice(0, 200) : '', status: x.status, len: t.length, preview: t.slice(0, 80) });
+});
+return os.apply(this, arguments);
+};
+} catch (e) {}
+})(); true;
+`
+export const EB_INTERCEPT_JS = `
+(function() {
+try {
+if (window.__ebHooked) return;
+window.__ebHooked = true;
+function htmlToText(h) {
+var doc = new DOMParser().parseFromString(String(h || ''), 'text/html');
+var root = doc.body;
+if (!root) return '';
+var unwanted = root.querySelectorAll('script, style, noscript, svg, canvas');
+for (var i = unwanted.length - 1; i >= 0; i--) unwanted[i].remove();
+function walk(node) {
+if (!node) return '';
+if (node.nodeType === 3) return node.nodeValue || '';
+if (node.nodeType !== 1 && node.nodeType !== 11) return '';
+var tag = node.nodeType === 1 ? String(node.tagName).toUpperCase() : '';
+if (tag === 'BR') return '\\n';
+var out = '';
+for (var c = node.firstChild; c; c = c.nextSibling) out += walk(c);
+if (/^(P|DIV|SECTION|ARTICLE|LI|BLOCKQUOTE|H[1-6])$/.test(tag)) out += '\\n\\n';
+return out;
+}
+return walk(root).replace(/\\u00a0/g, ' ').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
+}
+function bodyToText(b) {
+if (!b) return '';
+if (typeof b.html === 'string') return htmlToText(b.html);
+if (typeof b.text === 'string') return b.text.trim();
+return '';
+}
+function deliver(raw) {
+try {
+if (window.__novelBodySent) return;
+var text = bodyToText((JSON.parse(raw) || {}).body);
+if (text.length < 80) return;
+window.__novelBodySent = true;
+window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: text, viaEb: true, url: location.href }));
+} catch (e) {}
+}
+function isEb(u) { return /\\/_eb\\/\\d+/.test(String(u || '')); }
+var of = window.fetch;
+if (of) {
+window.fetch = function(input, init) {
+var url = typeof input === 'string' ? input : ((input && input.url) || '');
+var p = of.apply(this, arguments);
+if (isEb(url)) {
+window.__ebPending = (window.__ebPending || 0) + 1;
+var dec = function() { window.__ebPending = Math.max(0, (window.__ebPending || 1) - 1); };
+p.then(function(r) {
+if (r.status !== 200) { dec(); return; }
+r.clone().text().then(function(t) { dec(); deliver(t); }).catch(dec);
+}).catch(dec);
+}
+return p;
+};
+}
+var oo = XMLHttpRequest.prototype.open;
+var os = XMLHttpRequest.prototype.send;
+XMLHttpRequest.prototype.open = function(m, u) { this.__ebU = String(u); return oo.apply(this, arguments); };
+XMLHttpRequest.prototype.send = function(b) {
+var x = this;
+if (isEb(x.__ebU)) {
+window.__ebPending = (window.__ebPending || 0) + 1;
+x.addEventListener('loadend', function() { window.__ebPending = Math.max(0, (window.__ebPending || 1) - 1); });
+x.addEventListener('load', function() {
+if (x.status !== 200) return;
+var t = '';
+try { t = typeof x.responseText === 'string' ? x.responseText : ''; } catch (e) {}
+deliver(t);
+});
+}
+return os.apply(this, arguments);
+};
+} catch (e) {}
+})(); true;
+`
+export const INJECTED_BEFORE_CONTENT = (enableNetworkLogging: boolean, enableEbIntercept: boolean = false) => `
+
+(function() {
+try {
+window.__novelExtractorPassive = true;
+window.__novelCapturedShadowRoots = window.__novelCapturedShadowRoots || [];
+var originalAttachShadow = Element.prototype.attachShadow;
+if (!Element.prototype.__novelAttachShadowPatched) {
+Element.prototype.attachShadow = function(init) {
+var root = originalAttachShadow.call(this, init);
+try {
+window.__novelCapturedShadowRoots.push({ host: this, root: root, mode: init && init.mode ? init.mode : 'open' });
+} catch (e) {}
+return root;
+};
+Element.prototype.__novelAttachShadowPatched = true;
+}
+function collectOpenRoots(node) {
+if (!node || !node.querySelectorAll) return;
+var all = node.querySelectorAll('*');
+for (var i = 0; i < all.length; i++) {
+try {
+if (all[i].shadowRoot) {
+var exists = window.__novelCapturedShadowRoots.some(function(x) { return x.root === all[i].shadowRoot; });
+if (!exists) window.__novelCapturedShadowRoots.push({ host: all[i], root: all[i].shadowRoot, mode: 'open' });
+}
+} catch (e) {}
+}
+}
+collectOpenRoots(document);
+} catch (e) {}
+})();
+${enableEbIntercept ? EB_INTERCEPT_JS : ''}
+${enableNetworkLogging ? NETWORK_DIAGNOSTICS : ''}
+true;
+`
+export const EXTRACT_OPENED_SHADOW_JS = `
+(function() {
+// 같은 페이지에 중복 주입되면 이전 인스턴스를 먼저 정리한다(타이머/Observer 누수 방지).
+if (window.__novelExtractorDispose) { try { window.__novelExtractorDispose(); } catch (e) {} }
+var maxWaitMs = 10000;
+var minLength = 100;
+var settleMs = 250;
+var pollMs = 600;
+var startedAt = Date.now();
+var sent = false;
+var scanning = false;
+var scanQueued = false;
+var apiStarted = false;
+var checkCount = 0;
+var timer = null;
+var timeoutTimer = null;
+var settleTimer = null;
+var mutationObserver = null;
+var observedRoots = [];
+var lastText = '';
+var lastChangeAt = 0;
+function cleanup() {
+if (timer) { clearInterval(timer); timer = null; }
+if (timeoutTimer) { clearTimeout(timeoutTimer); timeoutTimer = null; }
+if (settleTimer) { clearTimeout(settleTimer); settleTimer = null; }
+if (mutationObserver) { try { mutationObserver.disconnect(); } catch (e) {} mutationObserver = null; }
+}
+window.__novelExtractorDispose = function() { sent = true; cleanup(); };
+if (window.__novelReaderSentUrl === location.href) { sent = true; return; }
+function cleanText(text) {
+return (text || '').replace(/\\u00a0/g, ' ').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
+}
+function hasReaderContext() {
+if (document.querySelector('#novel_content, article.novel-viewer, .novel-epub-rendered')) return true;
+var capturedRoots = window.__novelCapturedShadowRoots || [];
+for (var i = 0; i < capturedRoots.length; i++) {
+var entry = capturedRoots[i];
+var root = entry && entry.root ? entry.root : entry;
+var host = entry && entry.host ? entry.host : null;
+if (root && root.querySelector && root.querySelector('.novel-epub-rendered')) return true;
+if (host && host.closest && host.closest('article.novel-viewer')) return true;
+}
+return false;
+}
+function walkText(node) {
+if (!node) return '';
+if (node.nodeType === 3) return node.nodeValue || '';
+if (node.nodeType !== 1 && node.nodeType !== 11) return '';
+var tag = node.nodeType === 1 ? String(node.tagName || '').toUpperCase() : '';
+if (tag === 'BR') return '\\n';
+var out = '';
+for (var c = node.firstChild; c; c = c.nextSibling) out += walkText(c);
+if (/^(P|DIV|SECTION|ARTICLE|LI|BLOCKQUOTE|H[1-6])$/.test(tag)) out += '\\n';
+return out;
+}
+function extractRenderedText(rendered) {
+if (!rendered) return '';
+var clone = rendered.cloneNode(true);
+var unwanted = clone.querySelectorAll('.cover-wrapper, .cover-text, img, script, style, button, [role="button"]');
+for (var u = unwanted.length - 1; u >= 0; u--) {
+if (unwanted[u] && unwanted[u].parentNode) unwanted[u].parentNode.removeChild(unwanted[u]);
+}
+// 문서에 붙지 않은 clone의 innerText는 textContent처럼 동작해 <br>/문단 줄바꿈이 사라질 수 있으므로 walk를 먼저 쓴다.
+var walked = cleanText(walkText(clone));
+if (walked.length > 0) return walked;
+try { return cleanText(clone.innerText || ''); } catch (e) { return ''; }
+}
+function sendReader(text) {
+if (sent) return;
+sent = true;
+cleanup();
+if (window.__novelReaderSentUrl === location.href) return;
+if (text && text.trim().length > 100) window.__novelReaderSentUrl = location.href;
+if (!text || text.trim().length <= 10) {
+var captured = window.__novelCapturedShadowRoots || [];
+var rootInfo = captured.map(function(entry, index) {
+var root = entry && entry.root ? entry.root : entry;
+var host = entry && entry.host ? entry.host : null;
+var ps = root && root.querySelectorAll ? root.querySelectorAll('p') : [];
+return {
+index: index,
+mode: entry && entry.mode ? entry.mode : 'unknown',
+host: host ? (host.tagName + (host.className ? '.' + String(host.className).replace(/\\s+/g, '.') : '') + (host.getAttribute('style') ? '[' + host.getAttribute('style') + ']' : '')) : null,
+paragraphCount: ps.length,
+textLength: root ? String(root.textContent || '').length : 0
+};
+});
+window.ReactNativeWebView.postMessage(JSON.stringify({
+type: 'debug',
+html: JSON.stringify({
+stage: 'reader-extraction-failed',
+url: location.href,
+readyState: document.readyState,
+bodyTextLength: (document.body && (document.body.innerText || document.body.textContent) || '').length,
+capturedShadowRootCount: captured.length,
+roots: rootInfo,
+checkCount: checkCount,
+attachShadowPatched: !!Element.prototype.__novelAttachShadowPatched
+}, null, 2)
+}));
+}
+window.ReactNativeWebView.postMessage(JSON.stringify({
+type: 'reader',
+text: text && text.trim().length > 10 ? text.trim() : '본문을 불러오지 못했습니다.'
+}));
+}
+function observeCapturedRoots() {
+if (!mutationObserver) return;
+var captured = window.__novelCapturedShadowRoots || [];
+for (var i = 0; i < captured.length; i++) {
+var entry = captured[i];
+var root = entry && entry.root ? entry.root : entry;
+if (!root || !root.querySelectorAll) continue;
+if (observedRoots.indexOf(root) !== -1) continue;
+var host = entry && entry.host ? entry.host : null;
+if (host && !(host.closest && host.closest('article.novel-viewer')) && !(root.querySelector && root.querySelector('.novel-epub-rendered'))) continue;
+try {
+mutationObserver.observe(root, { childList: true, subtree: true, characterData: true });
+observedRoots.push(root);
+} catch (e) {}
+}
+}
+function getBestText() {
+if (typeof window.__novelTTSText === 'string') {
+var ttsText = cleanText(window.__novelTTSText);
+if (ttsText.length > minLength) return ttsText;
+}
+var content = document.querySelector('#novel_content, .novel-epub-rendered');
+if (content) {
+var domText = cleanText(content.innerText || content.textContent);
+if (domText.length > minLength) return domText;
+}
+var captured = window.__novelCapturedShadowRoots || [];
+var bestText = '';
+for (var r = 0; r < captured.length; r++) {
+var entry = captured[r];
+var root = entry && entry.root ? entry.root : entry;
+if (!root || !root.querySelectorAll) continue;
+var host = entry && entry.host ? entry.host : null;
+if (host && !(host.matches && host.matches('article.novel-viewer div[style*="--novel-font-size"]'))) {
+if (!(host.closest && host.closest('article.novel-viewer'))) continue;
+}
+var paragraphs = root.querySelectorAll('p');
+var lines = [];
+for (var p = 0; p < paragraphs.length; p++) {
+var line = cleanText(paragraphs[p].innerText || paragraphs[p].textContent || '');
+if (line) lines.push(line);
+}
+var candidate = cleanText(lines.join('\\n'));
+// 뉴토끼는 회차에 따라 p 문단 또는 i.icon.ion-ios-arrow-up 안에 본문을 넣는다.
+// 두 구조가 함께 존재할 수 있으므로 각각 추출한 뒤 더 긴 결과를 사용한다.
+var rendered = root.querySelector('.novel-epub-rendered');
+if (rendered) {
+var renderedText = extractRenderedText(rendered);
+if (renderedText.length > candidate.length) candidate = renderedText;
+var textElements = rendered.querySelectorAll('i.icon.ion-ios-arrow-up');
+for (var t = 0; t < textElements.length; t++) {
+var elementText = cleanText(textElements[t].innerText || '');
+if (elementText.length > candidate.length) candidate = elementText;
+}
+}
+if (candidate.length > bestText.length) bestText = candidate;
+}
+return bestText;
+}
+function scanForReader() {
+if (sent || scanning) return;
+scanning = true;
+checkCount++;
+try {
+if (hasReaderContext()) {
+observeCapturedRoots();
+var text = getBestText();
+if (text.length > minLength) {
+var now = Date.now();
+if (text !== lastText) {
+// 아직 렌더링 중일 수 있으니 값이 바뀔 때마다 안정화 타이머를 다시 건다.
+lastText = text;
+lastChangeAt = now;
+if (settleTimer) clearTimeout(settleTimer);
+settleTimer = setTimeout(scheduleScan, settleMs + 30);
+} else if (now - lastChangeAt >= settleMs) {
+scanning = false;
+sendReader(text);
+return;
+}
+} else if (!apiStarted && Date.now() - startedAt >= 600 && typeof fetchNovelTextViaApi === 'function') {
+apiStarted = true;
+fetchNovelTextViaApi()
+.then(function(resText) {
+if (resText && resText.length > minLength) sendReader(resText);
+})
+.catch(function(e) {});
+}
+}
+} catch (e) {}
+scanning = false;
+}
+function scheduleScan() {
+if (sent || scanQueued) return;
+scanQueued = true;
+setTimeout(function() {
+scanQueued = false;
+scanForReader();
+}, 50);
+}
+if (typeof MutationObserver !== 'undefined') {
+try {
+mutationObserver = new MutationObserver(function() {
+observeCapturedRoots();
+scheduleScan();
+});
+if (document.documentElement) {
+// 문서 전체는 childList만 본다(characterData는 광고/카운터 노이즈가 많다).
+mutationObserver.observe(document.documentElement, { childList: true, subtree: true });
+}
+observeCapturedRoots();
+} catch (e) { mutationObserver = null; }
+}
+// 폴링은 Observer가 놓친 경우를 위한 안전망으로만 쓴다.
+timer = setInterval(scanForReader, pollMs);
+// 타임아웃은 스캔 주기와 무관하게 정확히 동작시킨다.
+timeoutTimer = setTimeout(function() {
+if (sent) return;
+var finalText = lastText;
+if (finalText.length <= minLength && hasReaderContext()) {
+try { finalText = getBestText(); } catch (e) {}
+}
+sendReader(finalText);
+}, maxWaitMs);
+scanForReader();
+})();
+true;
+`;
+export const READER_DIAGNOSTIC_JS = `
+(function() {
+try {
+var roots = window.__novelCapturedShadowRoots || [];
+var host = document.querySelector('article.novel-viewer div[style*="--novel-font-size"]');
+var readerContent = document.querySelector('#novel_content, article.novel-viewer, .novel-epub-rendered');
+var hasReaderContext = !!readerContent;
+if (!hasReaderContext) {
+for (var contextIndex = 0; contextIndex < roots.length; contextIndex++) {
+var contextEntry = roots[contextIndex];
+var contextRoot = contextEntry && contextEntry.root ? contextEntry.root : contextEntry;
+var contextHost = contextEntry && contextEntry.host ? contextEntry.host : null;
+if ((contextRoot && contextRoot.querySelector && contextRoot.querySelector('.novel-epub-rendered')) ||
+(contextHost && contextHost.closest && contextHost.closest('article.novel-viewer'))) {
+hasReaderContext = true;
+break;
+}
+}
+}
+if (!hasReaderContext) return true;
+function cleanText(text) {
+return (text || '').replace(/\\u00a0/g, ' ').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
+}
+function extractRenderedText(rendered) {
+if (!rendered) return '';
+var clone = rendered.cloneNode(true);
+var unwanted = clone.querySelectorAll('.cover-wrapper, .cover-text, img, script, style, button, [role="button"]');
+for (var u = unwanted.length - 1; u >= 0; u--) {
+if (unwanted[u] && unwanted[u].parentNode) unwanted[u].parentNode.removeChild(unwanted[u]);
+}
+var visibleText = '';
+try { visibleText = cleanText(clone.innerText || ''); } catch (e) {}
+if (visibleText.length > 0) return visibleText;
+function walk(node) {
+if (!node) return '';
+if (node.nodeType === 3) return node.nodeValue || '';
+if (node.nodeType !== 1 && node.nodeType !== 11) return '';
+var tag = node.nodeType === 1 ? String(node.tagName || '').toUpperCase() : '';
+if (tag === 'BR') return '\\n';
+var out = '';
+for (var c = node.firstChild; c; c = c.nextSibling) out += walk(c);
+if (/^(P|DIV|SECTION|ARTICLE|LI|BLOCKQUOTE|H[1-6])$/.test(tag)) out += '\\n';
+return out;
+}
+return cleanText(walk(clone));
+}
+var info = [];
+var bestText = '';
+roots.forEach(function(entry, index) {
+var root = entry && entry.root ? entry.root : entry;
+var h = entry && entry.host ? entry.host : null;
+var ps = root && root.querySelectorAll ? root.querySelectorAll('p') : [];
+var lines = [];
+for (var i = 0; i < ps.length; i++) {
+var line = cleanText(ps[i].innerText || ps[i].textContent || '');
+if (line) lines.push(line);
+}
+var candidate = cleanText(lines.join('\\n\\n'));
+var rendered = root && root.querySelector ? root.querySelector('.novel-epub-rendered') : null;
+var renderedTextLength = 0;
+var iconTextLength = 0;
+if (rendered) {
+var renderedText = extractRenderedText(rendered);
+renderedTextLength = renderedText.length;
+if (renderedText.length > candidate.length) candidate = renderedText;
+var textElements = rendered.querySelectorAll('i.icon.ion-ios-arrow-up');
+for (var t = 0; t < textElements.length; t++) {
+var elementText = cleanText(textElements[t].innerText || '');
+if (elementText.length > iconTextLength) iconTextLength = elementText.length;
+if (elementText.length > candidate.length) candidate = elementText;
+}
+}
+if (candidate.length > bestText.length) bestText = candidate;
+info.push({
+index: index,
+mode: entry && entry.mode ? entry.mode : 'unknown',
+hostTag: h ? h.tagName : null,
+hostStyle: h && h.getAttribute ? h.getAttribute('style') : null,
+paragraphCount: ps.length,
+iconTextLength: iconTextLength,
+renderedTextLength: renderedTextLength,
+textLength: root ? String(root.textContent || '').length : 0,
+extractedTextLength: candidate.length
+});
+});
+if (bestText.length > 100 && window.__novelReaderSentUrl !== location.href) {
+window.__novelReaderSentUrl = location.href;
+window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: bestText }));
+return true;
+}
+if (window.__novelReaderSentUrl !== location.href && bestText.length <= 100) {
+window.ReactNativeWebView.postMessage(JSON.stringify({
+type: 'debug',
+html: JSON.stringify({
+stage: 'load-end-extraction-failed',
+url: location.href,
+readyState: document.readyState,
+bridgeAvailable: !!(window.ReactNativeWebView && window.ReactNativeWebView.postMessage),
+bodyTextLength: document.body ? String(document.body.innerText || document.body.textContent || '').length : 0,
+viewerHostFound: !!host,
+viewerHostHasOpenShadowRoot: !!(host && host.shadowRoot),
+capturedShadowRootCount: roots.length,
+extractedTextLength: bestText.length,
+roots: info,
+attachShadowPatched: !!Element.prototype.__novelAttachShadowPatched
+}, null, 2)
+}));
+}
+} catch (e) {
+try {
+window.ReactNativeWebView.postMessage(JSON.stringify({
+type: 'debug',
+html: JSON.stringify({ stage: 'diagnostic-exception', message: String(e), url: location.href })
+}));
+} catch (_) {}
+}
+})();
+true;
+`;
+// 에피소드 이어붙이기(append) 추출 스크립트. App.tsx의 onNavigationStateChange에서 분리됨.
+export const makeAppendEpisodeJS = (epJson: string) => `
+(function() {
+var sent = false;
+var checkCount = 0;
+var ep = ${epJson};
+function cleanText(text) {
+return (text || '').replace(/\\u00a0/g, ' ').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
+}
+function extractRenderedText(rendered) {
+if (!rendered) return '';
+var clone = rendered.cloneNode(true);
+var unwanted = clone.querySelectorAll('.cover-wrapper, .cover-text, img, script, style, button, [role="button"]');
+for (var u = unwanted.length - 1; u >= 0; u--) {
+if (unwanted[u] && unwanted[u].parentNode) unwanted[u].parentNode.removeChild(unwanted[u]);
+}
+var visibleText = '';
+try { visibleText = cleanText(clone.innerText || ''); } catch (e) {}
+if (visibleText.length > 0) return visibleText;
+function walk(node) {
+if (!node) return '';
+if (node.nodeType === 3) return node.nodeValue || '';
+if (node.nodeType !== 1 && node.nodeType !== 11) return '';
+var tag = node.nodeType === 1 ? String(node.tagName || '').toUpperCase() : '';
+if (tag === 'BR') return '\\n';
+var out = '';
+for (var c = node.firstChild; c; c = c.nextSibling) out += walk(c);
+if (/^(P|DIV|SECTION|ARTICLE|LI|BLOCKQUOTE|H[1-6])$/.test(tag)) out += '\\n';
+return out;
+}
+return cleanText(walk(clone));
+}
+function sendAppend(text) {
+if (sent) return;
+sent = true;
+clearInterval(timer);
+window.ReactNativeWebView.postMessage(JSON.stringify({
+type: 'readerAppend',
+text: text && text.trim().length > 10 ? text.trim() : '본문을 불러오지 못했습니다.',
+episode: ep
+}));
+}
+var timer = setInterval(function() {
+checkCount++;
+if (typeof window.__novelTTSText === 'string' && window.__novelTTSText.length > 100) {
+return sendAppend(cleanText(window.__novelTTSText));
+}
+var content = document.querySelector('#novel_content, .novel-epub-rendered');
+if (content) {
+var text = cleanText(content.innerText || content.textContent || '');
+if (text.length > 100) return sendAppend(text);
+}
+var captured = window.__novelCapturedShadowRoots || [];
+var bestText = '';
+for (var r = 0; r < captured.length; r++) {
+var entry = captured[r];
+var root = entry && entry.root ? entry.root : entry;
+if (!root || !root.querySelectorAll) continue;
+var host = entry && entry.host ? entry.host : null;
+if (host && !(host.closest && host.closest('article.novel-viewer'))) continue;
+var paragraphs = root.querySelectorAll('p');
+var lines = [];
+for (var p = 0; p < paragraphs.length; p++) {
+var line = cleanText(paragraphs[p].innerText || paragraphs[p].textContent || '');
+if (line) lines.push(line);
+}
+var candidate = cleanText(lines.join('\\n'));
+// 뉴토끼는 회차에 따라 p 문단 또는 i.icon.ion-ios-arrow-up 안에 본문을 넣는다.
+// 두 구조가 함께 존재할 수 있으므로 각각 추출한 뒤 더 긴 결과를 사용한다.
+var rendered = root.querySelector('.novel-epub-rendered');
+if (rendered) {
+// p/i 요소 외에도 렌더링 컨테이너 자체의 텍스트와 <br> 줄바꿈을 추출한다.
+var renderedText = extractRenderedText(rendered);
+if (renderedText.length > candidate.length) candidate = renderedText;
+var textElements = rendered.querySelectorAll('i.icon.ion-ios-arrow-up');
+for (var t = 0; t < textElements.length; t++) {
+var elementText = cleanText(textElements[t].innerText || '');
+if (elementText.length > candidate.length) candidate = elementText;
+}
+}
+if (candidate.length > bestText.length) bestText = candidate;
+}
+if (bestText.length > 100) return sendAppend(bestText);
+if (checkCount >= 50) sendAppend('');
+}, 200);
+})();
+true;
+`
