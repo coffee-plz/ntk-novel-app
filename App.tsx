@@ -343,10 +343,12 @@ function finish(result) {
 if (sent) return;
 sent = true;
 if (timer) clearInterval(timer);
+if (window.__novelBodySent) return;
+window.__novelBodySent = true;
 try {
 if (window.__netLog && !window.__netSent) {
 window.__netSent = true;
-window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'netLog', log: window.__netLog }));
+window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'netLog', log: window.__netLog, eb: { hooked: !!window.__ebHooked, expected: ebExpected, pending: window.__ebPending || 0, checks: checks, domTextLen: (result && result.text ? result.text.length : 0) } }));
 }
 } catch (e) {}
 var text = result && result.text ? result.text : '';
@@ -369,23 +371,49 @@ type: 'reader',
 text: text.length >= 20 ? text : '본문을 불러오지 못했습니다.'
 }));
 }
+var ebExpected = null;
+// 페이지가 /_eb로 본문을 받아 교체하는 구조면, 그 응답이 오기 전의 DOM은 본문이 아닐 수 있어 기다린다.
+function waitingForEb() {
+if (!window.__ebHooked) return false;
+if ((window.__ebPending || 0) > 0 && checks < 80) return true;
+if (ebExpected === null) {
+ebExpected = false;
+try {
+var dp = document.querySelector('script[data-page]');
+var pr = dp ? (JSON.parse(dp.textContent).props || {}) : {};
+ebExpected = !!pr.bodyTicket;
+} catch (e) {}
+}
+return ebExpected && checks < 60;
+}
 timer = setInterval(function() {
+if (window.__novelBodySent) { sent = true; clearInterval(timer); return; }
 checks++;
+if (waitingForEb()) return;
 var result = extractBest();
 var text = result.text || '';
 if (text.length >= 80 && text === previousText) stableCount++;
 else stableCount = 0;
 previousText = text;
-if (text.length >= 80 && stableCount >= 1) {
+if (text.length >= 80 && stableCount >= 4) {
 finish(result);
 return;
 }
-if (checks >= 40) finish(result);
-}, 250);
+if (checks >= 80) finish(result);
+}, 120);
 })(); true;`
 // 북코 본문은 data-page props에 없고, 페이지의 bodyTicket으로 POST /_eb/{episode.id} 를 호출해 받는다.
 // 요청에는 서명 p = KID + '.' + gJ(KEY, ticket) 이 필요하다. KID/KEY는 사이트 번들(app-*.js)의 VITE_BK_BODY_KID / VITE_BK_BODY_K 값이며,
 // 사이트가 재빌드되어 값이 바뀌면 409가 오고, 이때 번들에서 새 값을 읽어 자동으로 갱신한다.
+// false(기본): 실제 페이지를 웹뷰로 로드해 렌더링된 본문을 읽는다(makeFetchBodyInertiaJS).
+// true: /_eb 를 직접 호출하는 빠른 경로. 서버가 본문을 오염시켜 보내는 문제가 있어 기본은 꺼 둔다.
+const USE_INERTIA_FAST_BODY = false
+// true: 북코 페이지가 스스로 보내는 /_eb 응답을 가로채 본문을 바로 읽는다(실패하면 기존 DOM 추출로 폴백).
+const USE_EB_INTERCEPT = true
+// 일괄 다운로드에서 화와 화 사이에 일부러 두는 간격(서버 부담 완화). 최소값 + 랜덤 지터.
+const BATCH_GAP_MIN_MS = 600
+const BATCH_GAP_JITTER_MS = 500
+const batchGap = () => BATCH_GAP_MIN_MS + Math.floor(Math.random() * BATCH_GAP_JITTER_MS)
 const BOOKKOR_DEFAULT_KID = '933d2d7f'
 const BOOKKOR_DEFAULT_KEY = '0d517ad14f5b43f7192545ba1c48843c57707671961ac8d0469e5cd5ffd9d9a9'
 const makeFetchBodyInertiaFastJS = (href: string, kid: string, key: string) => `(function() {
@@ -682,7 +710,83 @@ return os.apply(this, arguments);
 } catch (e) {}
 })(); true;
 `
-const INJECTED_BEFORE_CONTENT = (enableNetworkLogging: boolean) => `
+const EB_INTERCEPT_JS = `
+(function() {
+try {
+if (window.__ebHooked) return;
+window.__ebHooked = true;
+function htmlToText(h) {
+var doc = new DOMParser().parseFromString(String(h || ''), 'text/html');
+var root = doc.body;
+if (!root) return '';
+var unwanted = root.querySelectorAll('script, style, noscript, svg, canvas');
+for (var i = unwanted.length - 1; i >= 0; i--) unwanted[i].remove();
+function walk(node) {
+if (!node) return '';
+if (node.nodeType === 3) return node.nodeValue || '';
+if (node.nodeType !== 1 && node.nodeType !== 11) return '';
+var tag = node.nodeType === 1 ? String(node.tagName).toUpperCase() : '';
+if (tag === 'BR') return '\\n';
+var out = '';
+for (var c = node.firstChild; c; c = c.nextSibling) out += walk(c);
+if (/^(P|DIV|SECTION|ARTICLE|LI|BLOCKQUOTE|H[1-6])$/.test(tag)) out += '\\n\\n';
+return out;
+}
+return walk(root).replace(/\\u00a0/g, ' ').replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim();
+}
+function bodyToText(b) {
+if (!b) return '';
+if (typeof b.html === 'string') return htmlToText(b.html);
+if (typeof b.text === 'string') return b.text.trim();
+return '';
+}
+function deliver(raw) {
+try {
+if (window.__novelBodySent) return;
+var text = bodyToText((JSON.parse(raw) || {}).body);
+if (text.length < 80) return;
+window.__novelBodySent = true;
+window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: text, viaEb: true, url: location.href }));
+} catch (e) {}
+}
+function isEb(u) { return /\\/_eb\\/\\d+/.test(String(u || '')); }
+var of = window.fetch;
+if (of) {
+window.fetch = function(input, init) {
+var url = typeof input === 'string' ? input : ((input && input.url) || '');
+var p = of.apply(this, arguments);
+if (isEb(url)) {
+window.__ebPending = (window.__ebPending || 0) + 1;
+var dec = function() { window.__ebPending = Math.max(0, (window.__ebPending || 1) - 1); };
+p.then(function(r) {
+if (r.status !== 200) { dec(); return; }
+r.clone().text().then(function(t) { dec(); deliver(t); }).catch(dec);
+}).catch(dec);
+}
+return p;
+};
+}
+var oo = XMLHttpRequest.prototype.open;
+var os = XMLHttpRequest.prototype.send;
+XMLHttpRequest.prototype.open = function(m, u) { this.__ebU = String(u); return oo.apply(this, arguments); };
+XMLHttpRequest.prototype.send = function(b) {
+var x = this;
+if (isEb(x.__ebU)) {
+window.__ebPending = (window.__ebPending || 0) + 1;
+x.addEventListener('loadend', function() { window.__ebPending = Math.max(0, (window.__ebPending || 1) - 1); });
+x.addEventListener('load', function() {
+if (x.status !== 200) return;
+var t = '';
+try { t = typeof x.responseText === 'string' ? x.responseText : ''; } catch (e) {}
+deliver(t);
+});
+}
+return os.apply(this, arguments);
+};
+} catch (e) {}
+})(); true;
+`
+const INJECTED_BEFORE_CONTENT = (enableNetworkLogging: boolean, enableEbIntercept: boolean = false) => `
 
 (function() {
 try {
@@ -714,6 +818,7 @@ if (!exists) window.__novelCapturedShadowRoots.push({ host: all[i], root: all[i]
 collectOpenRoots(document);
 } catch (e) {}
 })();
+${enableEbIntercept ? EB_INTERCEPT_JS : ''}
 ${enableNetworkLogging ? NETWORK_DIAGNOSTICS : ''}
 true;
 `
@@ -2173,7 +2278,7 @@ return
 if (msg.type === 'netLog') {
 if (debugMode && !bodyDbgShownRef.current) {
 bodyDbgShownRef.current = true
-openDebugModal(JSON.stringify({ stage: 'body-network-log', fast: bodyDbgInfoRef.current, net: msg.log }))
+openDebugModal(JSON.stringify({ stage: 'body-network-log', fast: bodyDbgInfoRef.current, eb: msg.eb, net: msg.log }))
 }
 return
 }
@@ -2238,6 +2343,15 @@ setTimeout(() => runBatchDownloadConfirm(), 60)
 setIsLoadingOlderEpisodes(false)
 }
 } else if (msg.type === 'reader') {
+if (msg.viaEb) {
+const normPath = (u: string) => {
+let pth = (u || '').replace(/^https?:\/\/[^/]+/, '').split(/[?#]/)[0] || '/'
+try { pth = decodeURIComponent(pth) } catch (e) {}
+return pth
+}
+if (!readerUrlRef.current || step !== 'loading' || normPath(readerUrlRef.current) !== normPath(msg.url)) return
+console.log('[reader] /_eb 가로채기로 본문 수신')
+}
 readerUrlRef.current = ''
 if (downloadOnlyEpisodeRef.current) {
 if (!downloadInProgressRef.current) return
@@ -2256,14 +2370,14 @@ batchFailedRef.current.push(ep)
 const url = ep.href.startsWith('http') ? ep.href : `${baseDomain}${ep.href}`
 setBatchProgress({ done: batchDoneRef.current, total: batchTotalRef.current })
 if (isInertia) {
-setTimeout(() => processBatchQueue(), 350)
+setTimeout(() => processBatchQueue(), batchGap())
 } else {
 setCaptchaPendingEpisode(ep)
 setShowCaptchaWebView(true)
 }
 } else {
 setBatchProgress({ done: batchDoneRef.current, total: batchTotalRef.current })
-setTimeout(() => processBatchQueue(), 350)
+setTimeout(() => processBatchQueue(), batchGap())
 }
 } else {
 if (ok) {
@@ -2369,7 +2483,7 @@ batchDoneRef.current += 1
 batchFailedRef.current.push(ep)
 setBatchProgress({ done: batchDoneRef.current, total: batchTotalRef.current })
 if (isInertia) {
-setTimeout(() => processBatchQueue(), 350)
+setTimeout(() => processBatchQueue(), batchGap())
 } else {
 setCaptchaPendingEpisode(ep)
 setShowCaptchaWebView(true)
@@ -2598,7 +2712,7 @@ listScrollRef.current?.scrollToOffset({ offset: savedScrollOffset.current, anima
 }, 50)
 }
 const startBodyLoad = (episode: Episode) => {
-if (isInertia) {
+if (isInertia && USE_INERTIA_FAST_BODY) {
 readerUrlRef.current = ''
 setTimeout(() => {
 webviewRef.current?.injectJavaScript(makeFetchBodyInertiaFastJS(episode.href, bkKeysRef.current.kid, bkKeysRef.current.k))
@@ -2997,7 +3111,7 @@ setTimeout(() => {
 if (readerUrlRef.current === currentUrl) {
 webviewRef.current?.injectJavaScript(makeFetchBodyInertiaJS(currentUrl))
 }
-}, 350)
+}, 120)
 }
 return
 }
@@ -3007,7 +3121,7 @@ webviewRef.current?.injectJavaScript(READER_DIAGNOSTIC_JS)
 }, 1200)
 }
 }}
-injectedJavaScriptBeforeContentLoaded={INJECTED_BEFORE_CONTENT(debugMode)}
+injectedJavaScriptBeforeContentLoaded={INJECTED_BEFORE_CONTENT(debugMode, isInertia && USE_EB_INTERCEPT)}
 />
 </Animated.View>
 <Modal visible={showGenreModal} animationType="slide" presentationStyle="pageSheet">
