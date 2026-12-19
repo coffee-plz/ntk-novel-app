@@ -2496,6 +2496,10 @@ renderItem={({ item }) => {
 const isFav = favorites.some(fav => favoriteKey(fav) === favoriteKey({ ...item, sourceSiteId: item.sourceSiteId || activeSiteId }))
 const unread = unreadCounts[favoriteKey({ ...item, sourceSiteId: item.sourceSiteId || activeSiteId })] || 0
 const isCompleted = item.status === 'completed'
+const itemSiteId = item.sourceSiteId || activeSiteId
+const itemSite = sites.find(site => site.id === itemSiteId)
+const itemBaseDomain = itemSite?.url || baseDomain
+const itemSourceLabel = itemSiteId === 'main' ? '뉴토끼' : (itemSite?.name || '기타')
 if (novelStatus === 'downloads') {
 const sourceSiteId = item.sourceSiteId || activeSiteId
 const entry = getDownloadedEntry(item.id, sourceSiteId)
@@ -2536,8 +2540,8 @@ onLongPress={() => toggleFavorite(item)}
 <Text style={{ fontSize: 28, color: '#999' }}>📖</Text>
 {item.thumbnailUrl ? (
 <Thumb
-uri={toAbsUrl(item.thumbnailUrl, baseDomain)}
-baseDomain={baseDomain}
+uri={toAbsUrl(item.thumbnailUrl, itemBaseDomain)}
+baseDomain={itemBaseDomain}
 ua={webViewCustomUA}
 style={StyleSheet.absoluteFill}
 />
@@ -2563,7 +2567,7 @@ style={StyleSheet.absoluteFill}
 </View>
 <Text numberOfLines={2} style={[styles.thumbTitle, isDarkMode && styles.textDark]}>{item.title}</Text>
 <Text numberOfLines={1} style={{ fontSize: 10, color: isDarkMode ? '#AAA' : '#777', marginTop: 2 }}>
-{item.episodeLabel || (item.episodeCount ? `${item.episodeCount}화` : '')}
+{item.episodeLabel || (item.episodeCount ? `${item.episodeCount}화` : '')}{novelStatus === 'favorites' ? ` · ${itemSourceLabel}` : ''}
 </Text>
 </TouchableOpacity>
 )
@@ -2590,7 +2594,7 @@ return (
 </Text>
 ) : (
 <Text style={[styles.novelAuthor, isDarkMode && styles.textDarkGrey]}>
-{[item.author, item.genre, item.episodeLabel || (item.episodeCount ? `${item.episodeCount}화` : '')].filter(Boolean).join(' · ')}
+{[item.author, item.genre, item.episodeLabel || (item.episodeCount ? `${item.episodeCount}화` : ''), novelStatus === 'favorites' ? itemSourceLabel : ''].filter(Boolean).join(' · ')}
 </Text>
 )}
 {item.platform ? <Text style={styles.platformTag}>{item.platform}</Text> : null}
