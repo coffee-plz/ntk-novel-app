@@ -2499,7 +2499,7 @@ const isCompleted = item.status === 'completed'
 const itemSiteId = item.sourceSiteId || activeSiteId
 const itemSite = sites.find(site => site.id === itemSiteId)
 const itemBaseDomain = itemSite?.url || baseDomain
-const itemSourceLabel = itemSiteId === 'main' ? '뉴토끼' : (itemSite?.name || '기타')
+const itemSourceLabel = itemSite?.name || (itemSiteId === 'main' ? 'NTK' : '기타')
 if (novelStatus === 'downloads') {
 const sourceSiteId = item.sourceSiteId || activeSiteId
 const entry = getDownloadedEntry(item.id, sourceSiteId)
