@@ -26,6 +26,7 @@ const A = new URL(a), B = new URL(b)
 return A.protocol === B.protocol && stripNumericSub(A.hostname) === stripNumericSub(B.hostname)
 } catch (e) { return false }
 }
+const APP_T0 = Date.now()
 export default function App() {
 const webviewRef = useRef<any>(null)
 const readerWebviewRef = useRef<any>(null)
@@ -37,6 +38,7 @@ const [novels, setNovels] = useState<Novel[]>([])
 const [page, setPage] = useState(1)
 const [hasMore, setHasMore] = useState(true)
 const [novelStatus, setNovelStatus] = useState('favorites')
+const [bootReady, setBootReady] = useState(false)
 const [novelSort, setNovelSort] = useState('')
 const [genreStates, setGenreStates] = useState<Record<string, FilterState>>({})
 const [platformStates, setPlatformStates] = useState<Record<string, FilterState>>({})
@@ -335,7 +337,7 @@ loaded = DEFAULT_SITES.map(x => x.id === 'main' && oldDomain ? { ...x, url: oldD
 setSites(loaded)
 const savedActive = await AsyncStorage.getItem('activeSiteId')
 if (savedActive && loaded.some(x => x.id === savedActive)) setActiveSiteId(savedActive)
-} catch (e) { console.log(e) }
+} catch (e) { console.log(e) } finally { setBootReady(true) }
 })()
 }, [])
 useEffect(() => {
@@ -1585,7 +1587,7 @@ style={styles.authPanelCloseBtn}
 <Text style={styles.authPanelCloseBtnText}>완료</Text>
 </TouchableOpacity>
 </View>}
-<WebView
+{bootReady && <WebView
 key={clearCacheKey}
 ref={webviewRef}
 source={{ uri: readerUrlRef.current && step === 'loading' ? readerUrlRef.current : `${baseDomain}${isInertia ? '/' : '/novel'}` }}
@@ -1602,7 +1604,7 @@ onShouldStartLoadWithRequest={(request) => {
 const url = request.url || ''
 const safeUrl = url.split('?')[0].split('#')[0]
 const allowed = /^(https?:|about:|blob:|data:)/i.test(url)
-console.log('[MAIN_WEBVIEW] shouldStart', {
+console.log('[MAIN_WEBVIEW]', (Date.now() - APP_T0) + 'ms', 'shouldStart', {
 url: safeUrl,
 allowed,
 navigationType: request.navigationType,
@@ -1613,7 +1615,7 @@ return allowed
 onOpenWindow={(event) => {
 const targetUrl = event?.nativeEvent?.targetUrl || ''
 const safeUrl = targetUrl.split('?')[0].split('#')[0]
-console.log('[MAIN_WEBVIEW] openWindow', safeUrl)
+console.log('[MAIN_WEBVIEW]', (Date.now() - APP_T0) + 'ms', 'openWindow', safeUrl)
 let popupSameSite = false
 try { popupSameSite = sameSiteOrigin(new URL(targetUrl).origin, new URL(baseDomain).origin) } catch (e) {}
 if ((targetUrl.startsWith('https://') || targetUrl.startsWith('http://')) && popupSameSite) {
@@ -1624,7 +1626,7 @@ console.log('[POPUP_BLOCKED]', safeUrl)
 }}
 onNavigationStateChange={(navState) => {
 const safeUrl = (navState.url || '').split('?')[0].split('#')[0]
-console.log('[MAIN_WEBVIEW] navigation', {
+console.log('[MAIN_WEBVIEW]', (Date.now() - APP_T0) + 'ms', 'navigation', {
 url: safeUrl,
 loading: navState.loading,
 title: navState.title
@@ -1633,11 +1635,11 @@ onNavigationStateChange(navState)
 }}
 onLoadStart={(event) => {
 const safeUrl = (event?.nativeEvent?.url || '').split('?')[0].split('#')[0]
-console.log('[MAIN_WEBVIEW] loadStart', safeUrl)
+console.log('[MAIN_WEBVIEW]', (Date.now() - APP_T0) + 'ms', 'loadStart', safeUrl)
 }}
 onLoadEnd={(event) => {
 const safeUrl = (event?.nativeEvent?.url || '').split('?')[0].split('#')[0]
-console.log('[MAIN_WEBVIEW] loadEnd', safeUrl)
+console.log('[MAIN_WEBVIEW]', (Date.now() - APP_T0) + 'ms', 'loadEnd', safeUrl)
 const currentUrl = readerUrlRef.current
 const loadedUrl = event?.nativeEvent?.url || ''
 if (isInertia && currentUrl && loadedUrl) {
@@ -1659,7 +1661,7 @@ webviewRef.current?.injectJavaScript(READER_DIAGNOSTIC_JS)
 }}
 onError={(event) => {
 const error = event?.nativeEvent || {}
-console.log('[MAIN_WEBVIEW] error', {
+console.log('[MAIN_WEBVIEW]', (Date.now() - APP_T0) + 'ms', 'error', {
 code: error.code,
 description: error.description,
 url: (error.url || '').split('?')[0].split('#')[0]
@@ -1667,14 +1669,14 @@ url: (error.url || '').split('?')[0].split('#')[0]
 }}
 onHttpError={(event) => {
 const error = event?.nativeEvent || {}
-console.log('[MAIN_WEBVIEW] httpError', {
+console.log('[MAIN_WEBVIEW]', (Date.now() - APP_T0) + 'ms', 'httpError', {
 statusCode: error.statusCode,
 description: error.description,
 url: (error.url || '').split('?')[0].split('#')[0]
 })
 }}
 injectedJavaScriptBeforeContentLoaded={INJECTED_BEFORE_CONTENT(debugMode, isInertia && USE_EB_INTERCEPT)}
-/>
+/>}
 </Animated.View>
 <Modal visible={showGenreModal} animationType="slide" presentationStyle="pageSheet">
 <SafeAreaView style={[styles.container, isDarkMode && styles.containerDark]}>
