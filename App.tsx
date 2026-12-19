@@ -1528,18 +1528,19 @@ domStorageEnabled={true}
 sharedCookiesEnabled={true}
 thirdPartyCookiesEnabled={true}
 cacheEnabled={true}
-originWhitelist={sites.map(site => {
-try { return `${new URL(site.url).origin}/*` } catch (e) { return '' }
-}).filter(Boolean)}
+originWhitelist={['*']}
 userAgent={webViewCustomUA}
 onShouldStartLoadWithRequest={(request) => {
-const safeUrl = (request.url || '').split('?')[0].split('#')[0]
+const url = request.url || ''
+const safeUrl = url.split('?')[0].split('#')[0]
+const allowed = /^(https?:|about:|blob:|data:)/i.test(url)
 console.log('[MAIN_WEBVIEW] shouldStart', {
 url: safeUrl,
+allowed,
 navigationType: request.navigationType,
 isTopFrame: request.isTopFrame
 })
-return true
+return allowed
 }}
 onOpenWindow={(event) => {
 const targetUrl = event?.nativeEvent?.targetUrl || ''
