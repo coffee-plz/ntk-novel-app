@@ -1532,9 +1532,39 @@ originWhitelist={sites.map(site => {
 try { return `${new URL(site.url).origin}/*` } catch (e) { return '' }
 }).filter(Boolean)}
 userAgent={webViewCustomUA}
-onNavigationStateChange={onNavigationStateChange}
-onMessage={onMessage}
+onShouldStartLoadWithRequest={(request) => {
+const safeUrl = (request.url || '').split('?')[0].split('#')[0]
+console.log('[MAIN_WEBVIEW] shouldStart', {
+url: safeUrl,
+navigationType: request.navigationType,
+isTopFrame: request.isTopFrame
+})
+return true
+}}
+onOpenWindow={(event) => {
+const targetUrl = event?.nativeEvent?.targetUrl || ''
+const safeUrl = targetUrl.split('?')[0].split('#')[0]
+console.log('[MAIN_WEBVIEW] openWindow', safeUrl)
+if (/^https?:\\/\\//i.test(targetUrl)) {
+webviewRef.current?.injectJavaScript(`window.location.href = ${JSON.stringify(targetUrl)}; true;`)
+}
+}}
+onNavigationStateChange={(navState) => {
+const safeUrl = (navState.url || '').split('?')[0].split('#')[0]
+console.log('[MAIN_WEBVIEW] navigation', {
+url: safeUrl,
+loading: navState.loading,
+title: navState.title
+})
+onNavigationStateChange(navState)
+}}
+onLoadStart={(event) => {
+const safeUrl = (event?.nativeEvent?.url || '').split('?')[0].split('#')[0]
+console.log('[MAIN_WEBVIEW] loadStart', safeUrl)
+}}
 onLoadEnd={(event) => {
+const safeUrl = (event?.nativeEvent?.url || '').split('?')[0].split('#')[0]
+console.log('[MAIN_WEBVIEW] loadEnd', safeUrl)
 const currentUrl = readerUrlRef.current
 const loadedUrl = event?.nativeEvent?.url || ''
 if (isInertia && currentUrl && loadedUrl) {
@@ -1553,6 +1583,22 @@ setTimeout(() => {
 webviewRef.current?.injectJavaScript(READER_DIAGNOSTIC_JS)
 }, 1200)
 }
+}}
+onError={(event) => {
+const error = event?.nativeEvent || {}
+console.log('[MAIN_WEBVIEW] error', {
+code: error.code,
+description: error.description,
+url: (error.url || '').split('?')[0].split('#')[0]
+})
+}}
+onHttpError={(event) => {
+const error = event?.nativeEvent || {}
+console.log('[MAIN_WEBVIEW] httpError', {
+statusCode: error.statusCode,
+description: error.description,
+url: (error.url || '').split('?')[0].split('#')[0]
+})
 }}
 injectedJavaScriptBeforeContentLoaded={INJECTED_BEFORE_CONTENT(debugMode, isInertia && USE_EB_INTERCEPT)}
 />
