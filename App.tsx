@@ -89,6 +89,8 @@ const [readHistory, setReadHistory] = useState<Record<string, Episode>>({})
 const [otherHistories, setOtherHistories] = useState<Record<string, Record<string, any>>>({})
 const [readEpisodes, setReadEpisodes] = useState<Record<string, boolean>>({})
 const [favorites, setFavorites] = useState<Novel[]>([])
+const favoritesRef = useRef<Novel[]>([])
+favoritesRef.current = favorites
 const fetchedRef = useRef(false)
 const [clearCacheKey, setClearCacheKey] = useState(0)
 const favRefreshQueueRef = useRef<{ id: string, siteId: string }[]>([])
@@ -461,10 +463,12 @@ try {
 const sourceSiteId = novel.sourceSiteId || activeSiteId
 const normalizedNovel = { ...novel, sourceSiteId }
 const key = favoriteKey(normalizedNovel)
-const isFav = favorites.some(fav => favoriteKey(fav) === key)
+const currentFavorites = favoritesRef.current
+const isFav = currentFavorites.some(fav => favoriteKey(fav) === key)
 const updatedFavorites = isFav
-? favorites.filter(fav => favoriteKey(fav) !== key)
-: [...favorites, normalizedNovel]
+? currentFavorites.filter(fav => favoriteKey(fav) !== key)
+: [...currentFavorites, normalizedNovel]
+favoritesRef.current = updatedFavorites
 setFavorites(updatedFavorites)
 await saveFavoritesForSite(updatedFavorites, sourceSiteId, AsyncStorage)
 } catch (e) { console.log(e) }
