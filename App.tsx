@@ -15,6 +15,8 @@ import { normalizeUrl, toAbsUrl, splitTextForRender } from './src/utils'
 import { makeFetchNovelsInertiaJS, makeFetchEpisodesInertiaJS, makeFetchBodyInertiaJS, BOOKKOR_DEFAULT_KID, BOOKKOR_DEFAULT_KEY, makeFetchBodyInertiaFastJS, makeFetchNovelInfoInertiaJS, makeFetchNovelsJS, makeFetchEpisodesJS, makeFetchOlderEpisodesJS, makeFetchNovelInfoJS, makeFetchAuthorSearchJS, INJECTED_BEFORE_CONTENT, EXTRACT_OPENED_SHADOW_JS, READER_DIAGNOSTIC_JS, makeAppendEpisodeJS } from './src/injected'
 import { Thumb } from './src/components/Thumb'
 import { styles } from './src/styles'
+import { loadFavoritesAcrossSites, saveFavoritesForSite } from './src/favorites/favoriteStorage'
+import { favoriteKey, sortFavorites } from './src/favorites/favoriteUtils'
 const { width, height } = Dimensions.get('window');
 export default function App() {
 const webviewRef = useRef<any>(null)
@@ -67,14 +69,14 @@ const [readerChapters, setReaderChapters] = useState<{episode: Episode, text: st
 const [isLoadingNextChapter, setIsLoadingNextChapter] = useState(false)
 const loadingNextChapterRef = useRef(false)
 const appendEpisodeRef = useRef<Episode | null>(null)
-const pendingFavoriteRef = useRef<{ id: string, title: string } | null>(null)
+const pendingFavoriteRef = useRef<{ id: string, title: string, siteId: string } | null>(null)
 const [readHistory, setReadHistory] = useState<Record<string, Episode>>({})
 const [readEpisodes, setReadEpisodes] = useState<Record<string, boolean>>({})
 const [favorites, setFavorites] = useState<Novel[]>([])
 const fetchedRef = useRef(false)
 const [clearCacheKey, setClearCacheKey] = useState(0)
-const favRefreshQueueRef = useRef<string[]>([])
-const favRefreshCurrentRef = useRef<string | null>(null)
+const favRefreshQueueRef = useRef<{ id: string, siteId: string }[]>([])
+const favRefreshCurrentRef = useRef<{ id: string, siteId: string } | null>(null)
 const favRefreshTimerRef = useRef<any>(null)
 const favRefreshDoneRef = useRef(0)
 const favRefreshTotalRef = useRef(0)
@@ -157,9 +159,11 @@ return
 }
 const next = favRefreshQueueRef.current.shift()
 if (!next) { finishFavRefresh(); return }
+// A single WebView can safely refresh only the currently active site's entries.
+if (next.siteId !== activeSiteId) { advanceFavRefresh(); return }
 favRefreshCurrentRef.current = next
 webviewRef.current?.injectJavaScript(
-isInertia ? makeFetchNovelInfoInertiaJS(next, 'novelInfoError') : makeFetchNovelInfoJS(next, 'novelInfoError')
+isInertia ? makeFetchNovelInfoInertiaJS(next.id, 'novelInfoError') : makeFetchNovelInfoJS(next.id, 'novelInfoError')
 )
 favRefreshTimerRef.current = setTimeout(advanceFavRefresh, 10000)
 }
@@ -174,8 +178,10 @@ favRefreshTimerRef.current = setTimeout(processFavRefreshQueue, 250)
 const startFavoritesRefresh = () => {
 if (favRefreshCurrentRef.current || favRefreshQueueRef.current.length > 0) return
 if (favorites.length === 0) return
-favRefreshQueueRef.current = favorites.map(f => f.id)
-favRefreshTotalRef.current = favorites.length
+const activeFavorites = favorites.filter(f => (f.sourceSiteId || 'main') === activeSiteId)
+favRefreshQueueRef.current = activeFavorites.map(f => ({ id: f.id, siteId: f.sourceSiteId || 'main' }))
+favRefreshTotalRef.current = activeFavorites.length
+if (activeFavorites.length === 0) return
 favRefreshDoneRef.current = 0
 setFavRefreshProgress({ done: 0, total: favorites.length })
 processFavRefreshQueue()
@@ -234,18 +240,23 @@ setHasMore(true)
 fetchedRef.current = true
 webviewRef.current?.injectJavaScript(buildNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery, novelSort))
 }
-const refreshUnreadCounts = () => {
+const refreshUnreadCounts = async () => {
 const counts: Record<string, number> = {}
-favorites.forEach(novel => {
-const lastRead = readHistory[novel.id]
-if (!lastRead) {
-counts[novel.id] = novel.episodeCount || 0
-} else {
-const lastNum = parseInt(lastRead.num) || 0
-const total = novel.episodeCount || 0
-counts[novel.id] = Math.max(0, total - lastNum)
+for (const site of sites) {
+let siteHistory: Record<string, Episode> = {}
+if (site.id === activeSiteId) siteHistory = readHistory
+else {
+try {
+const raw = await AsyncStorage.getItem(sk('novelReadHistory', site.id))
+siteHistory = raw ? JSON.parse(raw) : {}
+} catch { siteHistory = {} }
 }
+favorites.filter(novel => (novel.sourceSiteId || 'main') === site.id).forEach(novel => {
+const lastRead = siteHistory[novel.id]
+const total = novel.episodeCount || 0
+counts[favoriteKey(novel)] = lastRead ? Math.max(0, total - (parseInt(lastRead.num) || 0)) : total
 })
+}
 setUnreadCounts(counts)
 }
 useEffect(() => {
@@ -325,7 +336,7 @@ return v ? JSON.parse(v) : fb
 const [loadedReadHistory, loadedReadEpisodes, loadedFavorites] = await Promise.all([
 get('novelReadHistory', activeSiteId, {}),
 get('novelReadEpisodes', activeSiteId, {}),
-get('novelFavorites', activeSiteId, [])
+loadFavoritesAcrossSites(sites, AsyncStorage)
 ])
 if (cancelled) return
 setReadHistory(loadedReadHistory)
@@ -423,19 +434,24 @@ reloadNovels(targetStatus, genreStates, platformStates, tagStates, appliedSearch
 }
 const toggleFavorite = async (novel: Novel) => {
 try {
-const isFav = favorites.some(fav => fav.id === novel.id)
-let updatedFavorites: Novel[] = []
-if (isFav) {
-updatedFavorites = favorites.filter(fav => fav.id !== novel.id)
-} else {
-updatedFavorites = [...favorites, novel]
-}
+const sourceSiteId = novel.sourceSiteId || activeSiteId
+const normalizedNovel = { ...novel, sourceSiteId }
+const key = favoriteKey(normalizedNovel)
+const isFav = favorites.some(fav => favoriteKey(fav) === key)
+const updatedFavorites = isFav
+? favorites.filter(fav => favoriteKey(fav) !== key)
+: [...favorites, normalizedNovel]
 setFavorites(updatedFavorites)
-await AsyncStorage.setItem(sk('novelFavorites'), JSON.stringify(updatedFavorites))
+await saveFavoritesForSite(updatedFavorites, sourceSiteId, AsyncStorage)
 } catch (e) { console.log(e) }
 }
 const addHistoryItemToFavorites = (item: Novel) => {
-pendingFavoriteRef.current = { id: item.id, title: item.title }
+const siteId = item.sourceSiteId || activeSiteId
+if (siteId !== activeSiteId) {
+switchSite(siteId, { searchTitle: item.title })
+return
+}
+pendingFavoriteRef.current = { id: item.id, title: item.title, siteId }
 webviewRef.current?.injectJavaScript(isInertia ? makeFetchNovelInfoInertiaJS(item.id) : makeFetchNovelInfoJS(item.id))
 }
 const setDownloadPreference = async (novelId: string, enabled: boolean, siteId: string = activeSiteId) => {
@@ -930,43 +946,43 @@ saveEpisodeToDownload(selectedNovel, msg.episode, msg.text)
 }
 }
 } else if (msg.type === 'novelInfo') {
-if (favRefreshCurrentRef.current && favRefreshCurrentRef.current === msg.data.id) {
+if (favRefreshCurrentRef.current && favRefreshCurrentRef.current.id === msg.data.id && favRefreshCurrentRef.current.siteId === activeSiteId) {
 const newThumb: string = msg.data.thumbnailUrl || ''
 if (newThumb) {
 setFavorites(prev => {
 let changed = false
 const updated = prev.map(f => {
-if (f.id === msg.data.id && f.thumbnailUrl !== newThumb) {
+if (favoriteKey(f) === favoriteKey({ ...msg.data, sourceSiteId: activeSiteId }) && f.thumbnailUrl !== newThumb) {
 changed = true
 return { ...f, thumbnailUrl: newThumb }
 }
 return f
 })
 if (!changed) return prev
-AsyncStorage.setItem(sk('novelFavorites'), JSON.stringify(updated)).catch(e => console.log(e))
+saveFavoritesForSite(updated, activeSiteId, AsyncStorage).catch(e => console.log(e))
 return updated
 })
 }
 advanceFavRefresh()
 return
 }
-if (pendingFavoriteRef.current && pendingFavoriteRef.current.id === msg.data.id) {
+if (pendingFavoriteRef.current && pendingFavoriteRef.current.id === msg.data.id && pendingFavoriteRef.current.siteId === activeSiteId) {
 const pending = pendingFavoriteRef.current
 pendingFavoriteRef.current = null
 const newNovel: Novel = {
 ...msg.data,
 title: msg.data.title || pending.title,
-sourceSiteId: activeSiteId
+sourceSiteId: pending.siteId
 }
 setFavorites(prev => {
-if (prev.some(fav => fav.id === newNovel.id)) return prev
+if (prev.some(fav => favoriteKey(fav) === favoriteKey(newNovel))) return prev
 const updated = [...prev, newNovel]
-AsyncStorage.setItem(sk('novelFavorites'), JSON.stringify(updated)).catch(e => console.log(e))
+saveFavoritesForSite(updated, pending.siteId, AsyncStorage).catch(e => console.log(e))
 return updated
 })
 }
 } else if (msg.type === 'novelInfoError') {
-if (favRefreshCurrentRef.current && favRefreshCurrentRef.current === msg.id) advanceFavRefresh()
+if (favRefreshCurrentRef.current && favRefreshCurrentRef.current.id === msg.id && favRefreshCurrentRef.current.siteId === activeSiteId) advanceFavRefresh()
 } else if (msg.type === 'error') {
 pendingFavoriteRef.current = null
 setIsMoreLoading(false)
@@ -1047,6 +1063,11 @@ setIsMoreLoading(true)
 webviewRef.current?.injectJavaScript(buildNovelsJS(page + 1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery, novelSort))
 }
 const fetchEpisodes = (novel: Novel) => {
+const sourceSiteId = novel.sourceSiteId || activeSiteId
+if (sourceSiteId !== activeSiteId) {
+switchSite(sourceSiteId, { searchTitle: novel.title })
+return
+}
 readerUrlRef.current = ''
 setSelectedNovel(novel)
 setStep('loading')
@@ -1345,11 +1366,7 @@ const totalActiveFilterCount = activeGenreCount + activePlatformCount + activeTa
 const displayNovels = isAuthorSearchMode
 ? novels
 : novelStatus === 'favorites'
-? [...favorites].sort((a, b) => {
-if (favSort === 'title') return a.title.localeCompare(b.title)
-if (favSort === 'unread') return (unreadCounts[b.id] || 0) - (unreadCounts[a.id] || 0)
-return 0
-})
+? sortFavorites(favorites, favSort, unreadCounts)
 : novelStatus === 'downloads'
 ? Object.values(downloadedNovels).map(d => d.novel)
 : novelStatus === 'history'
@@ -2036,7 +2053,7 @@ style={{ width: 40, height: 40, justifyContent: 'center', alignItems: 'center' }
 onPress={() => toggleFavorite(selectedNovel)}
 >
 <Text style={{ fontSize: 22, lineHeight: 24 }}>
-{favorites.some(fav => fav.id === selectedNovel.id) ? '⭐' : '☆'}
+{favorites.some(fav => favoriteKey(fav) === favoriteKey({ ...selectedNovel, sourceSiteId: selectedNovel.sourceSiteId || activeSiteId })) ? '⭐' : '☆'}
 </Text>
 </TouchableOpacity>
 <TouchableOpacity
@@ -2277,7 +2294,7 @@ await AsyncStorage.setItem(sk('novelReadHistory'), JSON.stringify({}))
 </TouchableOpacity>
 </View>
 </View>
-{sites.length > 1 && novelStatus !== 'downloads' && (
+{sites.length > 1 && novelStatus !== 'downloads' && novelStatus !== 'favorites' && (
 <ScrollView horizontal showsHorizontalScrollIndicator={false}
 style={{ flexGrow: 0, marginBottom: 8 }}
 contentContainerStyle={{ paddingHorizontal: 16, gap: 6 }}>
@@ -2469,15 +2486,15 @@ return (
 ref={listScrollRef}
 key={`${viewMode}_${novelStatus === 'downloads' ? 'dl' : 'normal'}`}
 data={displayNovels}
-keyExtractor={(item, index) => `novel_${item.id}_${index}`}
+keyExtractor={(item, index) => `novel_${item.sourceSiteId || activeSiteId}_${item.id}_${index}`}
 numColumns={viewMode === 'thumbnail' && novelStatus !== 'downloads' ? 3 : 1}
 onScroll={e => { savedScrollOffset.current = e.nativeEvent.contentOffset.y }}
 scrollEventThrottle={16}
 refreshing={isRefreshing}
 onRefresh={handleRefresh}
 renderItem={({ item }) => {
-const isFav = favorites.some(fav => fav.id === item.id)
-const unread = unreadCounts[item.id] || 0
+const isFav = favorites.some(fav => favoriteKey(fav) === favoriteKey({ ...item, sourceSiteId: item.sourceSiteId || activeSiteId }))
+const unread = unreadCounts[favoriteKey({ ...item, sourceSiteId: item.sourceSiteId || activeSiteId })] || 0
 const isCompleted = item.status === 'completed'
 if (novelStatus === 'downloads') {
 const sourceSiteId = item.sourceSiteId || activeSiteId
