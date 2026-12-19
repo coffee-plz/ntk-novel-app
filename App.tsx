@@ -1013,6 +1013,7 @@ return updated
 } else if (msg.type === 'novelInfoError') {
 if (favRefreshCurrentRef.current && favRefreshCurrentRef.current.id === msg.id && favRefreshCurrentRef.current.siteId === activeSiteId) advanceFavRefresh()
 } else if (msg.type === 'error') {
+console.log('[MSG_ERROR]', (Date.now() - APP_T0) + 'ms', 'step=' + step, String(msg.message || '').slice(0, 200))
 pendingFavoriteRef.current = null
 setIsMoreLoading(false)
 setHasMore(false)
@@ -1071,12 +1072,10 @@ AsyncStorage.setItem('sites', JSON.stringify(nextSites)).catch(e => console.log(
 if (step === 'auth') return
 const domainKey = baseDomain.replace(/^https?:\/\//, '')
 if (!readerUrlRef.current) {
-if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes(domainKey)) {
+if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes(domainKey) && (step === 'list' || step === 'loading')) {
 fetchedRef.current = true
-if (novelStatus !== 'favorites' && novelStatus !== 'history' && novelStatus !== 'downloads') {
+if (novelStatus !== 'favorites' && novelStatus !== 'history' && novelStatus !== 'downloads' && step === 'loading' && novels.length === 0) {
 webviewRef.current?.injectJavaScript(buildNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery))
-} else {
-setStep('list')
 }
 }
 }
@@ -1252,6 +1251,9 @@ setReaderLoadFailed(true)
 setStep('reader')
 }
 }
+useEffect(() => {
+console.log('[STEP]', (Date.now() - APP_T0) + 'ms', step, 'readerUrl=' + !!readerUrlRef.current, 'fetched=' + fetchedRef.current)
+}, [step])
 const goToEpisode = (episode: Episode) => {
 if (isOfflineMode) openDownloadedReader(episode)
 else openReader(episode)
