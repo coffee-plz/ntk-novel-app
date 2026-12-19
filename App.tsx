@@ -84,7 +84,7 @@ const loadingNextChapterRef = useRef(false)
 const appendEpisodeRef = useRef<Episode | null>(null)
 const pendingOpenNovelRef = useRef<Novel | null>(null)
 const pendingStarNovelRef = useRef<Novel | null>(null)
-const pendingFavoriteRef = useRef<{ id: string, title: string, siteId: string } | null>(null)
+const pendingFavoriteRef = useRef<Record<string, { id: string, title: string, siteId: string }>>({})
 const [readHistory, setReadHistory] = useState<Record<string, Episode>>({})
 const [otherHistories, setOtherHistories] = useState<Record<string, Record<string, any>>>({})
 const [readEpisodes, setReadEpisodes] = useState<Record<string, boolean>>({})
@@ -476,7 +476,7 @@ pendingStarNovelRef.current = { ...item, sourceSiteId: siteId }
 switchSite(siteId, { keepStatus: 'history' })
 return
 }
-pendingFavoriteRef.current = { id: item.id, title: item.title, siteId }
+pendingFavoriteRef.current[`${siteId}::${item.id}`] = { id: item.id, title: item.title, siteId }
 webviewRef.current?.injectJavaScript(isInertia ? makeFetchNovelInfoInertiaJS(item.id) : makeFetchNovelInfoJS(item.id))
 }
 const setDownloadPreference = async (novelId: string, enabled: boolean, siteId: string = activeSiteId) => {
@@ -697,7 +697,7 @@ downloadInProgressRef.current = false
 fullLoadModeRef.current = null
 readerUrlRef.current = ''
 fetchedRef.current = false
-pendingFavoriteRef.current = null
+pendingFavoriteRef.current = {}
 setDownloadOnlyEpisode(null)
 setBatchProgress(null)
 setIsPreparingFullDownload(false)
@@ -1001,9 +1001,10 @@ return updated
 advanceFavRefresh()
 return
 }
-if (pendingFavoriteRef.current && pendingFavoriteRef.current.id === msg.data.id && pendingFavoriteRef.current.siteId === activeSiteId) {
-const pending = pendingFavoriteRef.current
-pendingFavoriteRef.current = null
+const pendingKey = `${activeSiteId}::${msg.data.id}`
+const pending = pendingFavoriteRef.current[pendingKey]
+if (pending) {
+delete pendingFavoriteRef.current[pendingKey]
 const newNovel: Novel = {
 ...msg.data,
 title: msg.data.title || pending.title,
@@ -1020,7 +1021,6 @@ return updated
 if (favRefreshCurrentRef.current && favRefreshCurrentRef.current.id === msg.id && favRefreshCurrentRef.current.siteId === activeSiteId) advanceFavRefresh()
 } else if (msg.type === 'error') {
 console.log('[MSG_ERROR]', (Date.now() - APP_T0) + 'ms', 'step=' + step, String(msg.message || '').slice(0, 200))
-pendingFavoriteRef.current = null
 setIsMoreLoading(false)
 setHasMore(false)
 if (downloadOnlyEpisodeRef.current) {
