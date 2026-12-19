@@ -183,7 +183,7 @@ favRefreshQueueRef.current = activeFavorites.map(f => ({ id: f.id, siteId: f.sou
 favRefreshTotalRef.current = activeFavorites.length
 if (activeFavorites.length === 0) return
 favRefreshDoneRef.current = 0
-setFavRefreshProgress({ done: 0, total: favorites.length })
+setFavRefreshProgress({ done: 0, total: activeFavorites.length })
 processFavRefreshQueue()
 }
 useEffect(() => {
@@ -1373,7 +1373,7 @@ const displayNovels = isAuthorSearchMode
 ? Object.entries(readHistory)
 .sort((a, b) => ((b[1] as any).readAt || 0) - ((a[1] as any).readAt || 0))
 .map(([novelId, ep]) => {
-const found = favorites.find(f => f.id === novelId)
+const found = favorites.find(f => f.id === novelId && (f.sourceSiteId || 'main') === activeSiteId)
 const historyNovel = (ep as any).novelInfo as Novel | undefined
 const title = found?.title || historyNovel?.title || (ep as any).novelTitle || novelId
 return found || historyNovel || { id: novelId, title, author: '', status: '', episodeCount: 0, genre: '', thumbnailUrl: '', platform: '', paid: '' }
