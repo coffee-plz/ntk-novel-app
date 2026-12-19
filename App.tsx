@@ -81,6 +81,7 @@ const [isLoadingNextChapter, setIsLoadingNextChapter] = useState(false)
 const loadingNextChapterRef = useRef(false)
 const appendEpisodeRef = useRef<Episode | null>(null)
 const pendingOpenNovelRef = useRef<Novel | null>(null)
+const pendingStarNovelRef = useRef<Novel | null>(null)
 const pendingFavoriteRef = useRef<{ id: string, title: string, siteId: string } | null>(null)
 const [readHistory, setReadHistory] = useState<Record<string, Episode>>({})
 const [otherHistories, setOtherHistories] = useState<Record<string, Record<string, any>>>({})
@@ -468,7 +469,8 @@ await saveFavoritesForSite(updatedFavorites, sourceSiteId, AsyncStorage)
 const addHistoryItemToFavorites = (item: Novel) => {
 const siteId = item.sourceSiteId || activeSiteId
 if (siteId !== activeSiteId) {
-switchSite(siteId, { searchTitle: item.title })
+pendingStarNovelRef.current = { ...item, sourceSiteId: siteId }
+switchSite(siteId, { keepStatus: 'history' })
 return
 }
 pendingFavoriteRef.current = { id: item.id, title: item.title, siteId }
@@ -709,17 +711,19 @@ setFilterModalTab('genres')
 setStep('auth')
 setClearCacheKey(k => k + 1)
 }
-const switchSite = async (siteId: string, opts?: { searchTitle?: string }) => {
+const switchSite = async (siteId: string, opts?: { searchTitle?: string, keepStatus?: string }) => {
 if (siteId === activeSiteId && !opts) return
 try { await AsyncStorage.setItem('activeSiteId', siteId) } catch (e) { console.log(e) }
 resetSession()
+if (pendingOpenNovelRef.current && (pendingOpenNovelRef.current.sourceSiteId || 'main') !== siteId) pendingOpenNovelRef.current = null
+if (pendingStarNovelRef.current && (pendingStarNovelRef.current.sourceSiteId || 'main') !== siteId) pendingStarNovelRef.current = null
 const target = sites.find(x => x.id === siteId)
 if (opts?.searchTitle) {
 setNovelStatus(target?.parser === 'inertia' ? 'all' : 'ongoing-or-hiatus')
 setSearchQuery(opts.searchTitle)
 setAppliedSearchQuery(opts.searchTitle)
 } else {
-setNovelStatus('favorites')
+setNovelStatus(opts?.keepStatus || 'favorites')
 setSearchQuery('')
 setAppliedSearchQuery('')
 }
@@ -1067,7 +1071,7 @@ const domainKey = baseDomain.replace(/^https?:\/\//, '')
 if (!readerUrlRef.current) {
 if (!fetchedRef.current && navState.title && !isChallenge && navState.url.includes(domainKey)) {
 fetchedRef.current = true
-if (novelStatus !== 'favorites') {
+if (novelStatus !== 'favorites' && novelStatus !== 'history' && novelStatus !== 'downloads') {
 webviewRef.current?.injectJavaScript(buildNovelsJS(1, novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery))
 } else {
 setStep('list')
@@ -1100,7 +1104,7 @@ const fetchEpisodes = (novel: Novel) => {
 const sourceSiteId = novel.sourceSiteId || activeSiteId
 if (sourceSiteId !== activeSiteId) {
 pendingOpenNovelRef.current = { ...novel, sourceSiteId }
-switchSite(sourceSiteId)
+switchSite(sourceSiteId, { keepStatus: novelStatus === 'history' ? 'history' : 'favorites' })
 return
 }
 readerUrlRef.current = ''
@@ -1120,12 +1124,18 @@ webviewRef.current?.injectJavaScript(isInertia ? makeFetchEpisodesInertiaJS(nove
 }, 100)
 }
 useEffect(() => {
-const pending = pendingOpenNovelRef.current
-if (!pending || step !== 'list') return
-if ((pending.sourceSiteId || 'main') !== activeSiteId) return
+if (step !== 'list') return
+const openPending = pendingOpenNovelRef.current
+if (openPending && (openPending.sourceSiteId || 'main') === activeSiteId) {
 pendingOpenNovelRef.current = null
-const t = setTimeout(() => fetchEpisodes(pending), 300)
-return () => clearTimeout(t)
+setTimeout(() => fetchEpisodes(openPending), 300)
+return
+}
+const starPending = pendingStarNovelRef.current
+if (starPending && (starPending.sourceSiteId || 'main') === activeSiteId) {
+pendingStarNovelRef.current = null
+setTimeout(() => addHistoryItemToFavorites(starPending), 300)
+}
 }, [step, activeSiteId])
 const loadOlderEpisodes = () => {
 if (!selectedNovel || !episodesCursor || !hasOlderEpisodes || isLoadingOlderEpisodes || isOfflineMode || fullLoadModeRef.current) return
