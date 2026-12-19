@@ -23,7 +23,7 @@ const sameSiteOrigin = (a: string, b: string) => {
 try {
 if (a === b) return true
 const A = new URL(a), B = new URL(b)
-return A.protocol === B.protocol && stripNumericSub(A.hostname) === stripNumericSub(B.hostname)
+return A.protocol === B.protocol && A.port === B.port && stripNumericSub(A.hostname) === stripNumericSub(B.hostname)
 } catch (e) { return false }
 }
 const APP_T0 = Date.now()
@@ -439,6 +439,7 @@ setAuthorSearchName('')
 if (status === novelStatus && !wasAuthorSearch) return
 setNovelStatus(status)
 if (status === 'favorites' || status === 'history' || status === 'downloads') {
+if (status === 'history') { setSearchQuery(''); setAppliedSearchQuery('') }
 setStep('list')
 return
 }
@@ -596,6 +597,10 @@ return updated
 } catch (e) { console.log(e) }
 }
 const handleSearch = () => {
+if (novelStatus === 'history') {
+setAppliedSearchQuery(searchQuery)
+return
+}
 const targetStatus = novelStatus === 'favorites' ? 'ongoing-or-hiatus' : novelStatus
 setNovelStatus(targetStatus)
 setAppliedSearchQuery(searchQuery)
@@ -604,6 +609,7 @@ reloadNovels(targetStatus, genreStates, platformStates, tagStates, searchQuery, 
 const clearSearch = () => {
 setSearchQuery('')
 setAppliedSearchQuery('')
+if (novelStatus === 'history') return
 reloadNovels(novelStatus, genreStates, platformStates, tagStates, '', novelSort)
 }
 const toggleFilterItem = (tab: 'genres' | 'platforms' | 'tags', value: string) => {
@@ -1439,7 +1445,9 @@ add(activeSiteId, readHistory as any)
 Object.entries(otherHistories).forEach(([siteId, hist]) => {
 if (siteId !== activeSiteId && sites.some(x => x.id === siteId)) add(siteId, hist)
 })
-return all.sort((a, b) => (b.ep.readAt || 0) - (a.ep.readAt || 0))
+const q = appliedSearchQuery.trim().toLowerCase()
+const filtered = q ? all.filter(h => (h.novel.title || '').toLowerCase().includes(q) || (h.novel.author || '').toLowerCase().includes(q)) : all
+return filtered.sort((a, b) => (b.ep.readAt || 0) - (a.ep.readAt || 0))
 })()
 const displayNovels = isAuthorSearchMode
 ? novels
@@ -2569,6 +2577,7 @@ autoCapitalize="none"
 </TouchableOpacity>
 )}
 </View>
+{novelStatus !== 'history' && (
 <TouchableOpacity
 style={[styles.genreFilterBtn, isDarkMode && styles.btnDarkGrey, totalActiveFilterCount > 0 && styles.genreFilterBtnActive]}
 onPress={() => setShowGenreModal(true)}
@@ -2577,7 +2586,8 @@ onPress={() => setShowGenreModal(true)}
 🏷 {totalActiveFilterCount === 0 ? '고급 필터 (장르·플랫폼·태그)' : `${totalActiveFilterCount}개 필터 선택됨`}
 </Text>
 </TouchableOpacity>
-{totalActiveFilterCount > 0 && (
+)}
+{novelStatus !== 'history' && totalActiveFilterCount > 0 && (
 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.selectedGenreRow}>
 {Object.entries(genreStates).map(([value, state]) => {
 const label = (isInertia ? INERTIA_GENRES : FILTER_DATA.genres).find(g => g.value === value)?.label ?? value
@@ -2771,6 +2781,7 @@ ListEmptyComponent={!isMoreLoading ? (
 <Text style={{ marginTop: 40, color: '#999' }}>
 {novelStatus === 'favorites' ? '서재가 비어있습니다. 작품을 즐겨찾기(⭐) 해보세요!' :
 novelStatus === 'downloads' ? '다운로드된 소설이 없습니다. 에피소드 목록에서 다운로드를 켜고 화를 읽으면 자동 저장됩니다.' :
+novelStatus === 'history' && !appliedSearchQuery ? '읽은 기록이 없습니다.' :
 '검색 결과가 없습니다.'}
 </Text>
 </View>
