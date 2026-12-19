@@ -261,7 +261,7 @@ setUnreadCounts(counts)
 }
 useEffect(() => {
 if (novelStatus === 'favorites') refreshUnreadCounts()
-}, [favorites, readHistory, novelStatus])
+}, [favorites, readHistory, novelStatus, sites, activeSiteId])
 const saveReadingPosition = async (yOffset: number) => {
 if (!selectedNovel || !selectedEpisode) return;
 const storageKey = sk(`SAVED_POS_${selectedNovel.id}_${selectedEpisode.id}`);
