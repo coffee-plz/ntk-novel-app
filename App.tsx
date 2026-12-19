@@ -69,6 +69,7 @@ const [readerChapters, setReaderChapters] = useState<{episode: Episode, text: st
 const [isLoadingNextChapter, setIsLoadingNextChapter] = useState(false)
 const loadingNextChapterRef = useRef(false)
 const appendEpisodeRef = useRef<Episode | null>(null)
+const pendingOpenNovelRef = useRef<Novel | null>(null)
 const pendingFavoriteRef = useRef<{ id: string, title: string, siteId: string } | null>(null)
 const [readHistory, setReadHistory] = useState<Record<string, Episode>>({})
 const [readEpisodes, setReadEpisodes] = useState<Record<string, boolean>>({})
@@ -1065,7 +1066,8 @@ webviewRef.current?.injectJavaScript(buildNovelsJS(page + 1, novelStatus, genreS
 const fetchEpisodes = (novel: Novel) => {
 const sourceSiteId = novel.sourceSiteId || activeSiteId
 if (sourceSiteId !== activeSiteId) {
-switchSite(sourceSiteId, { searchTitle: novel.title })
+pendingOpenNovelRef.current = { ...novel, sourceSiteId }
+switchSite(sourceSiteId)
 return
 }
 readerUrlRef.current = ''
@@ -1084,6 +1086,14 @@ setTimeout(() => {
 webviewRef.current?.injectJavaScript(isInertia ? makeFetchEpisodesInertiaJS(novel.id) : makeFetchEpisodesJS(novel.id))
 }, 100)
 }
+useEffect(() => {
+const pending = pendingOpenNovelRef.current
+if (!pending || step !== 'list') return
+if ((pending.sourceSiteId || 'main') !== activeSiteId) return
+pendingOpenNovelRef.current = null
+const t = setTimeout(() => fetchEpisodes(pending), 300)
+return () => clearTimeout(t)
+}, [step, activeSiteId])
 const loadOlderEpisodes = () => {
 if (!selectedNovel || !episodesCursor || !hasOlderEpisodes || isLoadingOlderEpisodes || isOfflineMode || fullLoadModeRef.current) return
 setIsLoadingOlderEpisodes(true)
@@ -1530,6 +1540,7 @@ thirdPartyCookiesEnabled={true}
 cacheEnabled={true}
 originWhitelist={['*']}
 userAgent={webViewCustomUA}
+onMessage={onMessage}
 onShouldStartLoadWithRequest={(request) => {
 const url = request.url || ''
 const safeUrl = url.split('?')[0].split('#')[0]
