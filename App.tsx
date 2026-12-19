@@ -18,6 +18,14 @@ import { styles } from './src/styles'
 import { loadFavoritesAcrossSites, saveFavoritesForSite } from './src/favorites/favoriteStorage'
 import { favoriteKey, sortFavorites } from './src/favorites/favoriteUtils'
 const { width, height } = Dimensions.get('window');
+const stripNumericSub = (host: string) => host.replace(/^\d+\./, '')
+const sameSiteOrigin = (a: string, b: string) => {
+try {
+if (a === b) return true
+const A = new URL(a), B = new URL(b)
+return A.protocol === B.protocol && stripNumericSub(A.hostname) === stripNumericSub(B.hostname)
+} catch (e) { return false }
+}
 export default function App() {
 const webviewRef = useRef<any>(null)
 const readerWebviewRef = useRef<any>(null)
@@ -780,7 +788,10 @@ activeOrigin = new URL(baseDomain).origin
 } catch (e) {
 return
 }
-if (!messageOrigin || messageOrigin !== activeOrigin) return
+if (!messageOrigin || !sameSiteOrigin(messageOrigin, activeOrigin)) {
+console.log('[MSG_DROPPED]', { messageOrigin, activeOrigin })
+return
+}
 const msg = JSON.parse(event.nativeEvent.data)
 if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return
 if (msg.type === 'novels' && (!msg.data || !Array.isArray(msg.data.novels) || !Number.isInteger(msg.page))) return
@@ -1029,6 +1040,17 @@ Alert.alert('알림', '전체 회차 목록을 불러오는 중 오류가 발생
 const onNavigationStateChange = (navState: any) => {
 const isChallenge = navState.title?.includes('Just a moment') || navState.url.includes('challenges.cloudflare.com') || (navState.loading && navState.title === '');
 setShowChallenge(isChallenge)
+if (!navState.loading && !isChallenge) {
+try {
+const navOrigin = new URL(navState.url).origin
+const curOrigin = new URL(baseDomain).origin
+if (navOrigin !== curOrigin && sameSiteOrigin(navOrigin, curOrigin)) {
+const nextSites = sites.map(x => x.id === activeSiteId ? { ...x, url: navOrigin } : x)
+setSites(nextSites)
+AsyncStorage.setItem('sites', JSON.stringify(nextSites)).catch(e => console.log(e))
+}
+} catch (e) {}
+}
 if (step === 'auth') return
 const domainKey = baseDomain.replace(/^https?:\/\//, '')
 if (!readerUrlRef.current) {
