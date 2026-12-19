@@ -67,7 +67,7 @@ const statusPath = status === 'completed' ? 'novel-end' : 'novel'
 const url = `/${statusPath}?status=${status}${filterParams}${searchParam}${sortParam}&page=${page}`
 return `(function() {
 ${THUMB_HELPER}
-fetch('${url}', { headers: { 'Accept': 'text/html' } })
+fetch(${JSON.stringify(url)}, { headers: { 'Accept': 'text/html' } })
 .then(r => r.text())
 .then(html => {
 var parser = new DOMParser();
@@ -300,13 +300,13 @@ exact: exact,
 hasMore: items.length >= 20
 }));
 }
-fetch('${exactUrl}', { headers: { 'Accept': 'text/html' } })
+fetch(${JSON.stringify(exactUrl)}, { headers: { 'Accept': 'text/html' } })
 .then(r => r.text())
 .then(function(html) {
 var doc = parser.parseFromString(html, 'text/html');
 var items = parseList(doc, true);
 if (items.length > 0) { sendResult(items, true); return; }
-return fetch('${fallbackUrl}', { headers: { 'Accept': 'text/html' } })
+return fetch(${JSON.stringify(fallbackUrl)}, { headers: { 'Accept': 'text/html' } })
 .then(function(r2) { return r2.text(); })
 .then(function(html2) {
 var doc2 = parser.parseFromString(html2, 'text/html');

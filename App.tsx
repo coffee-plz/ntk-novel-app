@@ -52,6 +52,9 @@ const [showSettingsModal, setShowSettingsModal] = useState(false)
 const [isDarkMode, setIsDarkMode] = useState(false)
 const [debugMode, setDebugMode] = useState(false)
 const [sites, setSites] = useState<Site[]>(DEFAULT_SITES)
+const sitesRef = useRef(sites)
+sitesRef.current = sites
+const siteIdsKey = sites.map(x => x.id).join(',')
 const [activeSiteId, setActiveSiteId] = useState('main')
 const [inputDomain, setInputDomain] = useState('')
 const [newSiteName, setNewSiteName] = useState('')
@@ -370,7 +373,7 @@ setDownloadEnabled(mergedDownloadEnabled)
 }
 })()
 return () => { cancelled = true }
-}, [activeSiteId, sites])
+}, [activeSiteId, siteIdsKey])
 const changeFontSize = async (amount: number) => {
 const nextSize = Math.max(12, Math.min(30, readerFontSize + amount))
 setReaderFontSize(nextSize)
@@ -1045,7 +1048,7 @@ try {
 const navOrigin = new URL(navState.url).origin
 const curOrigin = new URL(baseDomain).origin
 if (navOrigin !== curOrigin && sameSiteOrigin(navOrigin, curOrigin)) {
-const nextSites = sites.map(x => x.id === activeSiteId ? { ...x, url: navOrigin } : x)
+const nextSites = sitesRef.current.map(x => x.id === activeSiteId ? { ...x, url: navOrigin } : x)
 setSites(nextSites)
 AsyncStorage.setItem('sites', JSON.stringify(nextSites)).catch(e => console.log(e))
 }
@@ -1579,8 +1582,12 @@ onOpenWindow={(event) => {
 const targetUrl = event?.nativeEvent?.targetUrl || ''
 const safeUrl = targetUrl.split('?')[0].split('#')[0]
 console.log('[MAIN_WEBVIEW] openWindow', safeUrl)
-if (targetUrl.startsWith('https://') || targetUrl.startsWith('http://')) {
+let popupSameSite = false
+try { popupSameSite = sameSiteOrigin(new URL(targetUrl).origin, new URL(baseDomain).origin) } catch (e) {}
+if ((targetUrl.startsWith('https://') || targetUrl.startsWith('http://')) && popupSameSite) {
 webviewRef.current?.injectJavaScript(`window.location.href = ${JSON.stringify(targetUrl)}; true;`)
+} else {
+console.log('[POPUP_BLOCKED]', safeUrl)
 }
 }}
 onNavigationStateChange={(navState) => {
