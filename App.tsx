@@ -1545,7 +1545,7 @@ onOpenWindow={(event) => {
 const targetUrl = event?.nativeEvent?.targetUrl || ''
 const safeUrl = targetUrl.split('?')[0].split('#')[0]
 console.log('[MAIN_WEBVIEW] openWindow', safeUrl)
-if (/^https?:\\/\\//i.test(targetUrl)) {
+if (targetUrl.startsWith('https://') || targetUrl.startsWith('http://')) {
 webviewRef.current?.injectJavaScript(`window.location.href = ${JSON.stringify(targetUrl)}; true;`)
 }
 }}
