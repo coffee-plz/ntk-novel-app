@@ -83,6 +83,7 @@ const appendEpisodeRef = useRef<Episode | null>(null)
 const pendingOpenNovelRef = useRef<Novel | null>(null)
 const pendingFavoriteRef = useRef<{ id: string, title: string, siteId: string } | null>(null)
 const [readHistory, setReadHistory] = useState<Record<string, Episode>>({})
+const [otherHistories, setOtherHistories] = useState<Record<string, Record<string, any>>>({})
 const [readEpisodes, setReadEpisodes] = useState<Record<string, boolean>>({})
 const [favorites, setFavorites] = useState<Novel[]>([])
 const fetchedRef = useRef(false)
@@ -352,6 +353,13 @@ loadFavoritesAcrossSites(sites, AsyncStorage)
 ])
 if (cancelled) return
 setReadHistory(loadedReadHistory)
+const loadedOthers: Record<string, Record<string, any>> = {}
+for (const site of sites) {
+if (site.id === activeSiteId) continue
+loadedOthers[site.id] = await get('novelReadHistory', site.id, {})
+}
+if (cancelled) return
+setOtherHistories(loadedOthers)
 setReadEpisodes(loadedReadEpisodes)
 setFavorites(loadedFavorites)
 const mergedDownloads: Record<string, any> = {}
@@ -1398,6 +1406,27 @@ const activeGenreCount = Object.values(genreStates).filter(s => s !== 'none').le
 const activePlatformCount = Object.values(platformStates).filter(s => s !== 'none').length
 const activeTagCount = Object.values(tagStates).filter(s => s !== 'none').length
 const totalActiveFilterCount = activeGenreCount + activePlatformCount + activeTagCount
+const historyEpOf = (item: Novel): any => {
+const siteId = item.sourceSiteId || activeSiteId
+return siteId === activeSiteId ? readHistory[item.id] : otherHistories[siteId]?.[item.id]
+}
+const historyEntries: { siteId: string, ep: any, novel: Novel }[] = novelStatus !== 'history' ? [] : (() => {
+const all: { siteId: string, ep: any, novel: Novel }[] = []
+const add = (siteId: string, hist: Record<string, any>) => {
+Object.entries(hist || {}).forEach(([novelId, ep]) => {
+const found = favorites.find(f => f.id === novelId && (f.sourceSiteId || 'main') === siteId)
+const info = (ep as any).novelInfo as Novel | undefined
+const title = found?.title || info?.title || (ep as any).novelTitle || novelId
+const base: Novel = found || info || { id: novelId, title, author: '', status: '', episodeCount: 0, genre: '', thumbnailUrl: '', platform: '', paid: '' }
+all.push({ siteId, ep, novel: { ...base, sourceSiteId: siteId } })
+})
+}
+add(activeSiteId, readHistory as any)
+Object.entries(otherHistories).forEach(([siteId, hist]) => {
+if (siteId !== activeSiteId && sites.some(x => x.id === siteId)) add(siteId, hist)
+})
+return all.sort((a, b) => (b.ep.readAt || 0) - (a.ep.readAt || 0))
+})()
 const displayNovels = isAuthorSearchMode
 ? novels
 : novelStatus === 'favorites'
@@ -1405,14 +1434,7 @@ const displayNovels = isAuthorSearchMode
 : novelStatus === 'downloads'
 ? Object.values(downloadedNovels).map(d => d.novel)
 : novelStatus === 'history'
-? Object.entries(readHistory)
-.sort((a, b) => ((b[1] as any).readAt || 0) - ((a[1] as any).readAt || 0))
-.map(([novelId, ep]) => {
-const found = favorites.find(f => f.id === novelId && (f.sourceSiteId || 'main') === activeSiteId)
-const historyNovel = (ep as any).novelInfo as Novel | undefined
-const title = found?.title || historyNovel?.title || (ep as any).novelTitle || novelId
-return found || historyNovel || { id: novelId, title, author: '', status: '', episodeCount: 0, genre: '', thumbnailUrl: '', platform: '', paid: '' }
-}).filter(Boolean)
+? historyEntries.map(h => h.novel)
 : novels
 const isReaderWebViewActive = !!readerUrlRef.current && step === 'loading'
 return (
@@ -2370,6 +2392,10 @@ Alert.alert('히스토리 초기화', '모든 히스토리를 삭제하시겠습
 { text: '삭제', style: 'destructive', onPress: async () => {
 setReadHistory({})
 await AsyncStorage.setItem(sk('novelReadHistory'), JSON.stringify({}))
+for (const otherId of Object.keys(otherHistories)) {
+await AsyncStorage.setItem(sk('novelReadHistory', otherId), JSON.stringify({}))
+}
+setOtherHistories({})
 }}
 ])
 }}>
@@ -2381,7 +2407,7 @@ await AsyncStorage.setItem(sk('novelReadHistory'), JSON.stringify({}))
 </TouchableOpacity>
 </View>
 </View>
-{sites.length > 1 && novelStatus !== 'downloads' && novelStatus !== 'favorites' && (
+{sites.length > 1 && novelStatus !== 'downloads' && novelStatus !== 'favorites' && novelStatus !== 'history' && (
 <ScrollView horizontal showsHorizontalScrollIndicator={false}
 style={{ flexGrow: 0, marginBottom: 8 }}
 contentContainerStyle={{ paddingHorizontal: 16, gap: 6 }}>
@@ -2675,9 +2701,9 @@ return (
 )}
 </View>
 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2, flexWrap: 'wrap' }}>
-{novelStatus === 'history' && readHistory[item.id] ? (
+{novelStatus === 'history' && historyEpOf(item) ? (
 <Text style={[styles.novelAuthor, { color: '#007AFF' }]}>
-📖 {readHistory[item.id].num} — {readHistory[item.id].title}
+📖 {historyEpOf(item)?.num} — {historyEpOf(item)?.title}{sites.length > 1 ? ` · ${itemSourceLabel}` : ''}
 </Text>
 ) : (
 <Text style={[styles.novelAuthor, isDarkMode && styles.textDarkGrey]}>
@@ -2707,10 +2733,18 @@ toggleFavorite(item)
 </TouchableOpacity>
 {novelStatus === 'history' && (
 <TouchableOpacity style={[styles.favoriteListBtn, { paddingLeft: 0 }]} onPress={async () => {
+const delSite = item.sourceSiteId || activeSiteId
+if (delSite === activeSiteId) {
 const newHistory = { ...readHistory }
 delete newHistory[item.id]
 setReadHistory(newHistory)
 await AsyncStorage.setItem(sk('novelReadHistory'), JSON.stringify(newHistory))
+} else {
+const siteHist = { ...(otherHistories[delSite] || {}) }
+delete siteHist[item.id]
+setOtherHistories(prev => ({ ...prev, [delSite]: siteHist }))
+await AsyncStorage.setItem(sk('novelReadHistory', delSite), JSON.stringify(siteHist))
+}
 }}>
 <Text style={{ fontSize: 18, color: '#FF3B30' }}>🗑</Text>
 </TouchableOpacity>
