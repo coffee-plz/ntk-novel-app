@@ -49,6 +49,7 @@ const [appliedSearchQuery, setAppliedSearchQuery] = useState('')
 const [isAuthorSearchMode, setIsAuthorSearchMode] = useState(false)
 const [authorSearchName, setAuthorSearchName] = useState('')
 const [authorSearchExact, setAuthorSearchExact] = useState(true)
+const [searchKind, setSearchKind] = useState<'author' | 'title'>('author')
 const [showGenreModal, setShowGenreModal] = useState(false)
 const [showSettingsModal, setShowSettingsModal] = useState(false)
 const [isDarkMode, setIsDarkMode] = useState(false)
@@ -84,6 +85,7 @@ const loadingNextChapterRef = useRef(false)
 const appendEpisodeRef = useRef<Episode | null>(null)
 const pendingOpenNovelRef = useRef<Novel | null>(null)
 const pendingStarNovelRef = useRef<Novel | null>(null)
+const pendingTitleSearchRef = useRef<{ siteId: string, title: string } | null>(null)
 const pendingFavoriteRef = useRef<Record<string, { id: string, title: string, siteId: string }>>({})
 const [readHistory, setReadHistory] = useState<Record<string, Episode>>({})
 const [otherHistories, setOtherHistories] = useState<Record<string, Record<string, any>>>({})
@@ -243,7 +245,7 @@ setIsRefreshing(true)
 setNovels([])
 setPage(1)
 setHasMore(true)
-webviewRef.current?.injectJavaScript(makeFetchAuthorSearchJS(authorSearchName, 1))
+webviewRef.current?.injectJavaScript(makeFetchAuthorSearchJS(authorSearchName, 1, searchKind))
 return
 }
 if (novelStatus === 'favorites' || novelStatus === 'history' || novelStatus === 'downloads') {
@@ -414,8 +416,23 @@ savedScrollOffset.current = 0
 listScrollRef.current?.scrollToOffset({ offset: 0, animated: false })
 webviewRef.current?.injectJavaScript(buildNovelsJS(1, status, gStates, pStates, tStates, search, sort))
 }
+const searchByTitle = (title: string) => {
+if (!title) return
+setSearchKind('title')
+setIsAuthorSearchMode(true)
+setAuthorSearchName(title)
+setAuthorSearchExact(true)
+setNovels([])
+setPage(1)
+setHasMore(true)
+setStep('loading')
+savedScrollOffset.current = 0
+listScrollRef.current?.scrollToOffset({ offset: 0, animated: false })
+webviewRef.current?.injectJavaScript(makeFetchAuthorSearchJS(title, 1, 'title'))
+}
 const searchByAuthor = (author: string) => {
 if (!author) return
+setSearchKind('author')
 setIsAuthorSearchMode(true)
 setAuthorSearchName(author)
 setAuthorSearchExact(true)
@@ -729,11 +746,17 @@ try { await AsyncStorage.setItem('activeSiteId', siteId) } catch (e) { console.l
 resetSession()
 if (pendingOpenNovelRef.current && (pendingOpenNovelRef.current.sourceSiteId || 'main') !== siteId) pendingOpenNovelRef.current = null
 if (pendingStarNovelRef.current && (pendingStarNovelRef.current.sourceSiteId || 'main') !== siteId) pendingStarNovelRef.current = null
+if (pendingTitleSearchRef.current && pendingTitleSearchRef.current.siteId !== siteId) pendingTitleSearchRef.current = null
 const target = sites.find(x => x.id === siteId)
-if (opts?.searchTitle) {
-setNovelStatus(target?.parser === 'inertia' ? 'all' : 'ongoing-or-hiatus')
+if (opts?.searchTitle && target?.parser === 'inertia') {
+setNovelStatus('all')
 setSearchQuery(opts.searchTitle)
 setAppliedSearchQuery(opts.searchTitle)
+} else if (opts?.searchTitle) {
+pendingTitleSearchRef.current = { siteId, title: opts.searchTitle }
+setNovelStatus('favorites')
+setSearchQuery('')
+setAppliedSearchQuery('')
 } else {
 setNovelStatus(opts?.keepStatus || 'favorites')
 setSearchQuery('')
@@ -1104,7 +1127,7 @@ const loadMoreNovels = () => {
 if (isAuthorSearchMode) {
 if (isMoreLoading || !hasMore || step !== 'list') return
 setIsMoreLoading(true)
-webviewRef.current?.injectJavaScript(makeFetchAuthorSearchJS(authorSearchName, page + 1))
+webviewRef.current?.injectJavaScript(makeFetchAuthorSearchJS(authorSearchName, page + 1, searchKind))
 return
 }
 if (novelStatus === 'favorites' || novelStatus === 'history' || novelStatus === 'downloads' || isMoreLoading || !hasMore || step !== 'list') return
@@ -1146,6 +1169,12 @@ const starPending = pendingStarNovelRef.current
 if (starPending && (starPending.sourceSiteId || 'main') === activeSiteId) {
 pendingStarNovelRef.current = null
 setTimeout(() => addHistoryItemToFavorites(starPending), 300)
+return
+}
+const titlePending = pendingTitleSearchRef.current
+if (titlePending && titlePending.siteId === activeSiteId) {
+pendingTitleSearchRef.current = null
+setTimeout(() => searchByTitle(titlePending.title), 300)
 }
 }, [step, activeSiteId])
 const loadOlderEpisodes = () => {
@@ -1869,7 +1898,7 @@ Alert.alert('완료', '읽음 기록이 초기화되었습니다.')
 <View style={[styles.center, { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10, backgroundColor: isDarkMode ? 'rgba(18,18,18,0.3)' : 'rgba(255,255,255,0.3)' }]}>
 <ActivityIndicator size="large" color="#007AFF" />
 <Text style={[{ marginTop: 12 }, isDarkMode && styles.textDark]}>
-{downloadOnlyEpisode ? `${downloadOnlyEpisode.num} ${downloadOnlyEpisode.title} 다운로드 중...` : isAuthorSearchMode ? `'${authorSearchName}' 작가 검색 중...` : '데이터 로딩 중...'}
+{downloadOnlyEpisode ? `${downloadOnlyEpisode.num} ${downloadOnlyEpisode.title} 다운로드 중...` : isAuthorSearchMode ? `'${authorSearchName}' ${searchKind === 'title' ? '통합' : '작가'} 검색 중...` : '데이터 로딩 중...'}
 </Text>
 {batchProgress && (
 <Text style={[{ marginTop: 6, fontSize: 13, color: '#007AFF', fontWeight: '600' }]}>
@@ -2451,7 +2480,7 @@ onPress={() => switchSite(x.id)}>
 {isAuthorSearchMode && (
 <View style={[styles.authorSearchBanner, isDarkMode && styles.authorSearchBannerDark]}>
 <Text style={[styles.authorSearchBannerText, isDarkMode && styles.textDark]} numberOfLines={1}>
-✍️ '{authorSearchName}' 작가 검색결과{!authorSearchExact ? ' (유사 검색)' : ''}
+{searchKind === 'title' ? `🔍 '${authorSearchName}' 통합 검색결과 (연재·완결)` : `✍️ '${authorSearchName}' 작가 검색결과${!authorSearchExact ? ' (유사 검색)' : ''}`}
 </Text>
 <TouchableOpacity onPress={exitAuthorSearch} style={styles.authorSearchBannerCloseBtn}>
 <Text style={styles.authorSearchBannerCloseText}>✕ 닫기</Text>

@@ -247,9 +247,11 @@ window.ReactNativeWebView.postMessage(JSON.stringify({ type: ${errorTypeLiteral}
 });
 })(); true;`
 }
-export const makeFetchAuthorSearchJS = (author: string, page: number) => {
-const exactUrl = `/search?q=${encodeURIComponent(author)}&kind=novel&field=author&match=exact&page=${page}`
-const fallbackUrl = `/search?q=${encodeURIComponent(author)}&kind=novel&page=${page}`
+export const makeFetchAuthorSearchJS = (author: string, page: number, kind: 'author' | 'title' = 'author') => {
+const exactUrl = kind === 'title'
+? `/search?q=${encodeURIComponent(author).replace(/'/g, '%27')}&kind=novel&page=${page}`
+: `/search?q=${encodeURIComponent(author).replace(/'/g, '%27')}&kind=novel&field=author&match=exact&page=${page}`
+const fallbackUrl = `/search?q=${encodeURIComponent(author).replace(/'/g, '%27')}&kind=novel&page=${page}`
 const authorLiteral = JSON.stringify(author)
 return `(function() {
 ${THUMB_HELPER}
@@ -280,7 +282,7 @@ var epCount = parseInt((epText || '').replace(/[^0-9]/g, '')) || 0;
 return {
 id: id,
 title: subject,
-author: exactFlag ? ${authorLiteral} : '',
+author: exactFlag && ${kind === 'author'} ? ${authorLiteral} : '',
 status: isDone ? 'completed' : '',
 episodeCount: epCount,
 genre: genre,
