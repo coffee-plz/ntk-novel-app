@@ -2430,7 +2430,7 @@ onPress={loadOlderEpisodes}
 )}
 <View style={{ flex: 1, opacity: step === 'list' ? 1 : 0, pointerEvents: step === 'list' ? 'auto' : 'none' }}>
 <View style={[styles.listHeaderRow, { justifyContent: 'space-between' }]}>
-<Text style={[styles.listTitle, isDarkMode && styles.textDark]}>📚 NTK 소설</Text>
+<Text style={[styles.listTitle, isDarkMode && styles.textDark]}>{`📚 ${activeSite.name} 소설`}</Text>
 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
 <TouchableOpacity style={[styles.settingsToggleBtn, isDarkMode && styles.btnDarkGrey]} onPress={() => setViewMode(v => v === 'list' ? 'thumbnail' : 'list')}>
 <Text style={{ fontSize: 16 }}>{viewMode === 'list' ? '▦' : '☰'}</Text>
