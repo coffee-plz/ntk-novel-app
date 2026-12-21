@@ -4,8 +4,27 @@ export const DEFAULT_SITES: Site[] = [
 { id: 'main', name: 'NTK', url: 'https://sbxh1.com', parser: 'ntk' },
 { id: 'bookkor', name: '북코', url: 'https://002.bookkor.com', parser: 'inertia' },
 ]
-export const INERTIA_GENRES = ['판타지', '무협', '19금', '현대', '로맨스', '로맨스 판타지', 'BL', '라노벨', '드라마', '기타']
-.map(g => ({ label: g, value: g }))
+export const BOOKKOR_GENRES = [
+{ label: '현대', value: 'modern' },
+{ label: '판타지', value: 'fantasy' },
+{ label: '무협', value: 'murim' },
+{ label: '스포츠', value: 'sports' },
+{ label: '로맨스', value: 'romance' },
+{ label: 'BL', value: 'bl' },
+{ label: 'GL', value: 'gl' },
+{ label: '라노벨', value: 'lightnovel' },
+{ label: '기타', value: 'etc' },
+]
+export const BOOKKOR_PLATFORMS = [
+{ label: '노벨피아', value: '노벨피아' },
+{ label: '네이버 시리즈', value: '네이버 시리즈' },
+{ label: '문피아', value: '문피아' },
+{ label: '카카오페이지', value: '카카오페이지' },
+{ label: '리디', value: '리디' },
+{ label: '원스토리', value: '원스토리' },
+{ label: '조아라', value: '조아라' },
+{ label: '기타', value: '기타' },
+]
 // false(기본): 실제 페이지를 웹뷰로 로드해 렌더링된 본문을 읽는다(makeFetchBodyInertiaJS).
 // true: /_eb 를 직접 호출하는 빠른 경로. 서버가 본문을 오염시켜 보내는 문제가 있어 기본은 꺼 둔다.
 export const USE_INERTIA_FAST_BODY = false

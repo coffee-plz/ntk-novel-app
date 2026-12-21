@@ -10,7 +10,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage'
 import Slider from '@react-native-community/slider'
 import JSZip from 'jszip'
 import type { Novel, Episode, NovelDetail, FilterState, Site } from './src/types'
-import { DEFAULT_SITES, INERTIA_GENRES, FILTER_DATA, USE_INERTIA_FAST_BODY, USE_EB_INTERCEPT, batchGap } from './src/constants'
+import { DEFAULT_SITES, BOOKKOR_GENRES, BOOKKOR_PLATFORMS, FILTER_DATA, USE_INERTIA_FAST_BODY, USE_EB_INTERCEPT, batchGap } from './src/constants'
 import { normalizeUrl, toAbsUrl, splitTextForRender } from './src/utils'
 import { makeFetchNovelsInertiaJS, makeFetchEpisodesInertiaJS, makeFetchBodyInertiaJS, BOOKKOR_DEFAULT_KID, BOOKKOR_DEFAULT_KEY, makeFetchBodyInertiaFastJS, makeFetchNovelInfoInertiaJS, makeFetchNovelsJS, makeFetchEpisodesJS, makeFetchOlderEpisodesJS, makeFetchNovelInfoJS, makeFetchAuthorSearchJS, INJECTED_BEFORE_CONTENT, EXTRACT_OPENED_SHADOW_JS, READER_DIAGNOSTIC_JS, makeAppendEpisodeJS } from './src/injected'
 import { Thumb } from './src/components/Thumb'
@@ -43,6 +43,7 @@ const [novelSort, setNovelSort] = useState('')
 const [genreStates, setGenreStates] = useState<Record<string, FilterState>>({})
 const [platformStates, setPlatformStates] = useState<Record<string, FilterState>>({})
 const [tagStates, setTagStates] = useState<Record<string, FilterState>>({})
+const [adultFilter, setAdultFilter] = useState<'all' | '1' | '0'>('all')
 const [filterModalTab, setFilterModalTab] = useState<'genres' | 'platforms' | 'tags'>('genres')
 const [searchQuery, setSearchQuery] = useState('')
 const [appliedSearchQuery, setAppliedSearchQuery] = useState('')
@@ -235,9 +236,9 @@ useNativeDriver: true,
 const buildNovelsJS = (
 page: number, status: string,
 g: Record<string, FilterState>, p: Record<string, FilterState>, t: Record<string, FilterState>,
-search: string = '', sort: string = ''
+search: string = '', sort: string = '', adult: string = adultFilter
 ) => isInertia
-? makeFetchNovelsInertiaJS(page, status, g, sort, search)
+? makeFetchNovelsInertiaJS(page, status, g, p, adult, sort, search)
 : makeFetchNovelsJS(page, status, g, p, t, search, sort)
 const handleRefresh = () => {
 if (isAuthorSearchMode) {
@@ -402,7 +403,8 @@ gStates: Record<string, FilterState>,
 pStates: Record<string, FilterState>,
 tStates: Record<string, FilterState>,
 search: string,
-sort: string = novelSort
+sort: string = novelSort,
+adult: string = adultFilter
 ) => {
 if (status === 'favorites' || status === 'downloads') {
 setStep('list')
@@ -414,7 +416,7 @@ setHasMore(true)
 setStep('loading')
 savedScrollOffset.current = 0
 listScrollRef.current?.scrollToOffset({ offset: 0, animated: false })
-webviewRef.current?.injectJavaScript(buildNovelsJS(1, status, gStates, pStates, tStates, search, sort))
+webviewRef.current?.injectJavaScript(buildNovelsJS(1, status, gStates, pStates, tStates, search, sort, adult))
 }
 const searchByTitle = (title: string) => {
 if (!title) return
@@ -638,7 +640,9 @@ const setter = tab === 'genres' ? setGenreStates : tab === 'platforms' ? setPlat
 setter(prev => {
 const current = prev[value] || 'none'
 const next: FilterState = isInertia
-? (current === 'none' ? 'include' : 'none')
+? (tab === 'genres'
+    ? (current === 'none' ? 'include' : current === 'include' ? 'exclude' : 'none')
+    : (current === 'none' ? 'include' : 'none'))
 : (current === 'none' ? 'include' : current === 'include' ? 'exclude' : 'none')
 const newStates = { ...prev, [value]: next }
 if (next === 'none') delete newStates[value]
@@ -655,6 +659,11 @@ const clearAllFilters = () => {
 setGenreStates({})
 setPlatformStates({})
 setTagStates({})
+setAdultFilter('all')
+}
+const removeAdultFilter = () => {
+setAdultFilter('all')
+reloadNovels(novelStatus, genreStates, platformStates, tagStates, appliedSearchQuery, novelSort, 'all')
 }
 const removeSingleFilter = (tab: 'genres' | 'platforms' | 'tags', value: string) => {
 const states = tab === 'genres' ? genreStates : tab === 'platforms' ? platformStates : tagStates
@@ -1458,7 +1467,7 @@ const hasNext = currentEpIndex > 0
 const activeGenreCount = Object.values(genreStates).filter(s => s !== 'none').length
 const activePlatformCount = Object.values(platformStates).filter(s => s !== 'none').length
 const activeTagCount = Object.values(tagStates).filter(s => s !== 'none').length
-const totalActiveFilterCount = activeGenreCount + activePlatformCount + activeTagCount
+const totalActiveFilterCount = activeGenreCount + activePlatformCount + activeTagCount + (isInertia && adultFilter !== 'all' ? 1 : 0)
 const historyEpOf = (item: Novel): any => {
 const siteId = item.sourceSiteId || activeSiteId
 return siteId === activeSiteId ? readHistory[item.id] : otherHistories[siteId]?.[item.id]
@@ -1732,7 +1741,39 @@ injectedJavaScriptBeforeContentLoaded={INJECTED_BEFORE_CONTENT(debugMode, isIner
 <Text style={styles.modalApply}>적용</Text>
 </TouchableOpacity>
 </View>
-{!isInertia && (
+{isInertia && (
+<View style={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8 }}>
+<Text style={[{ fontSize: 13, fontWeight: '700', marginBottom: 8 }, isDarkMode && styles.textDark]}>
+성인 작품
+</Text>
+<View style={{ flexDirection: 'row', gap: 8 }}>
+{[
+{ label: '전체', value: 'all' },
+{ label: '19금만', value: '1' },
+{ label: '19금 제외', value: '0' },
+].map(option => {
+const active = adultFilter === option.value
+return (
+<TouchableOpacity
+key={option.value}
+style={[
+styles.sortBtn,
+active && styles.sortBtnActive,
+isDarkMode && !active && styles.btnDarkGrey
+]}
+onPress={() => setAdultFilter(option.value as 'all' | '1' | '0')}
+>
+<Text style={[
+styles.sortBtnText,
+active && styles.sortBtnTextActive,
+isDarkMode && !active && styles.textDark
+]}>{option.label}</Text>
+</TouchableOpacity>
+)
+})}
+</View>
+</View>
+)}
 <View style={[styles.filterTabContainer, isDarkMode && styles.filterTabContainerDark]}>
 <TouchableOpacity
 style={[styles.filterSubTab, filterModalTab === 'genres' && styles.filterSubTabActive]}
@@ -1750,6 +1791,7 @@ onPress={() => setFilterModalTab('platforms')}
 플랫폼 ({activePlatformCount})
 </Text>
 </TouchableOpacity>
+{!isInertia && (
 <TouchableOpacity
 style={[styles.filterSubTab, filterModalTab === 'tags' && styles.filterSubTabActive]}
 onPress={() => setFilterModalTab('tags')}
@@ -1758,13 +1800,16 @@ onPress={() => setFilterModalTab('tags')}
 태그 ({activeTagCount})
 </Text>
 </TouchableOpacity>
-</View>)}
+)}
+</View>
 <TouchableOpacity style={[styles.clearBtn, isDarkMode && styles.btnDarkGrey]} onPress={clearAllFilters}>
 <Text style={[styles.clearBtnText, isDarkMode && styles.textDark]}>모든 필터 초기화 ({totalActiveFilterCount}개 선택됨)</Text>
 </TouchableOpacity>
-<Text style={styles.genreHint}>{isInertia ? '선택 = 포함 ✓, 다시 누르면 해제' : '1번 선택 = 포함 ✓ 2번 선택 = 제외 ✕ 3번 선택 = 해제'}</Text>
+<Text style={styles.genreHint}>{isInertia ? (filterModalTab === 'genres' ? '1번 선택 = 포함 ✓ 2번 선택 = 제외 ✕ 3번 선택 = 해제' : '선택 = 포함 ✓, 다시 누르면 해제') : '1번 선택 = 포함 ✓ 2번 선택 = 제외 ✕ 3번 선택 = 해제'}</Text>
 <ScrollView contentContainerStyle={styles.genreGrid}>
-{(isInertia ? INERTIA_GENRES : FILTER_DATA[filterModalTab]).map(item => {
+{(isInertia
+? (filterModalTab === 'platforms' ? BOOKKOR_PLATFORMS : BOOKKOR_GENRES)
+: FILTER_DATA[filterModalTab]).map(item => {
 const currentStates = filterModalTab === 'genres' ? genreStates : filterModalTab === 'platforms' ? platformStates : tagStates
 const state = currentStates[item.value] || 'none'
 return (
@@ -2616,14 +2661,22 @@ style={[styles.genreFilterBtn, isDarkMode && styles.btnDarkGrey, totalActiveFilt
 onPress={() => setShowGenreModal(true)}
 >
 <Text style={[styles.genreFilterText, isDarkMode && styles.textDark, totalActiveFilterCount > 0 && styles.genreFilterTextActive]}>
-🏷 {totalActiveFilterCount === 0 ? '고급 필터 (장르·플랫폼·태그)' : `${totalActiveFilterCount}개 필터 선택됨`}
+🏷 {totalActiveFilterCount === 0 ? (isInertia ? '고급 필터 (장르·성인·플랫폼)' : '고급 필터 (장르·플랫폼·태그)') : `${totalActiveFilterCount}개 필터 선택됨`}
 </Text>
 </TouchableOpacity>
 )}
 {novelStatus !== 'history' && totalActiveFilterCount > 0 && (
 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.selectedGenreRow}>
+{isInertia && adultFilter !== 'all' && (
+<TouchableOpacity
+style={[styles.selectedGenreTag, { backgroundColor: '#DC2626' }]}
+onPress={removeAdultFilter}
+>
+<Text style={styles.selectedGenreTagText}>{adultFilter === '1' ? '19금만' : '19금 제외'} ×</Text>
+</TouchableOpacity>
+)}
 {Object.entries(genreStates).map(([value, state]) => {
-const label = (isInertia ? INERTIA_GENRES : FILTER_DATA.genres).find(g => g.value === value)?.label ?? value
+const label = (isInertia ? BOOKKOR_GENRES : FILTER_DATA.genres).find(g => g.value === value)?.label ?? value
 return (
 <TouchableOpacity key={`g-${value}`} style={[styles.selectedGenreTag, state === 'exclude' && styles.selectedGenreTagExclude]} onPress={() => removeSingleFilter('genres', value)}>
 <Text style={styles.selectedGenreTagText}>{state === 'include' ? '✓ ' : '✕ '}{label} ×</Text>
@@ -2631,7 +2684,7 @@ return (
 )
 })}
 {Object.entries(platformStates).map(([value, state]) => {
-const label = FILTER_DATA.platforms.find(p => p.value === value)?.label ?? value
+const label = (isInertia ? BOOKKOR_PLATFORMS : FILTER_DATA.platforms).find(p => p.value === value)?.label ?? value
 return (
 <TouchableOpacity key={`p-${value}`} style={[styles.selectedGenreTag, { backgroundColor: '#34C759' }, state === 'exclude' && styles.selectedGenreTagExclude]} onPress={() => removeSingleFilter('platforms', value)}>
 <Text style={styles.selectedGenreTagText}>{state === 'include' ? '✓ ' : '✕ '}{label} ×</Text>

@@ -1,7 +1,13 @@
 import type { FilterState } from '../types'
 
 export const buildInertiaListUrl = (
-page: number, status: string, genreStates: Record<string, FilterState>, sort: string, keyword: string = ''
+page: number,
+status: string,
+genreStates: Record<string, FilterState>,
+platformStates: Record<string, FilterState>,
+adultFilter: string,
+sort: string,
+keyword: string = ''
 ) => {
 const parts: string[] = []
 if (keyword) parts.push(`keyword=${encodeURIComponent(keyword)}`)
@@ -9,16 +15,48 @@ if (status !== 'all') {
 const statusKo = status === 'completed' ? '완결' : '연재중'
 parts.push(`status=${encodeURIComponent(statusKo)}`)
 }
-Object.entries(genreStates).filter(([, st]) => st === 'include')
-.forEach(([v], i) => parts.push(`genres[${i}]=${encodeURIComponent(v)}`))
+
+const includedGenres = Object.entries(genreStates)
+.filter(([, state]) => state === 'include')
+.map(([value]) => value)
+
+const excludedGenres = Object.entries(genreStates)
+.filter(([, state]) => state === 'exclude')
+.map(([value]) => value)
+
+const selectedPlatforms = Object.entries(platformStates)
+.filter(([, state]) => state === 'include')
+.map(([value]) => value)
+
+if (includedGenres.length) {
+parts.push(`genre=${encodeURIComponent(includedGenres.join(','))}`)
+}
+if (excludedGenres.length) {
+parts.push(`xgenre=${encodeURIComponent(excludedGenres.join(','))}`)
+}
+if (adultFilter === '1' || adultFilter === '0') {
+parts.push(`adult=${adultFilter}`)
+}
+if (selectedPlatforms.length) {
+parts.push(`platform=${encodeURIComponent(selectedPlatforms.join(','))}`)
+}
+
 parts.push(`sort=${sort || 'latest'}`)
 parts.push(`page=${page}`)
 return '/?' + parts.join('&')
 }
 export const makeFetchNovelsInertiaJS = (
-page: number, status: string, genreStates: Record<string, FilterState>, sort: string, keyword: string = ''
+page: number,
+status: string,
+genreStates: Record<string, FilterState>,
+platformStates: Record<string, FilterState>,
+adultFilter: string,
+sort: string,
+keyword: string = ''
 ) => {
-const url = buildInertiaListUrl(page, status, genreStates, sort, keyword)
+const url = buildInertiaListUrl(
+page, status, genreStates, platformStates, adultFilter, sort, keyword
+)
 return `(function() {
 fetch(${JSON.stringify(url)}, { headers: { 'Accept': 'text/html' } })
 .then(function(r) { return r.text(); })
