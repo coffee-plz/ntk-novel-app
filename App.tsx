@@ -40,6 +40,7 @@ const [hasMore, setHasMore] = useState(true)
 const [novelStatus, setNovelStatus] = useState('favorites')
 const [bootReady, setBootReady] = useState(false)
 const [novelSort, setNovelSort] = useState('')
+const [bookkorListType, setBookkorListType] = useState<'normal' | 'translated'>('normal')
 const [genreStates, setGenreStates] = useState<Record<string, FilterState>>({})
 const [platformStates, setPlatformStates] = useState<Record<string, FilterState>>({})
 const [tagStates, setTagStates] = useState<Record<string, FilterState>>({})
@@ -236,9 +237,10 @@ useNativeDriver: true,
 const buildNovelsJS = (
 page: number, status: string,
 g: Record<string, FilterState>, p: Record<string, FilterState>, t: Record<string, FilterState>,
-search: string = '', sort: string = '', adult: string = adultFilter
+search: string = '', sort: string = '', adult: string = adultFilter,
+translatedList: boolean = bookkorListType === 'translated'
 ) => isInertia
-? makeFetchNovelsInertiaJS(page, status, g, p, adult, sort, search)
+? makeFetchNovelsInertiaJS(page, status, g, p, adult, sort, search, translatedList)
 : makeFetchNovelsJS(page, status, g, p, t, search, sort)
 const handleRefresh = () => {
 if (isAuthorSearchMode) {
@@ -404,7 +406,8 @@ pStates: Record<string, FilterState>,
 tStates: Record<string, FilterState>,
 search: string,
 sort: string = novelSort,
-adult: string = adultFilter
+adult: string = adultFilter,
+translatedList: boolean = bookkorListType === 'translated'
 ) => {
 if (status === 'favorites' || status === 'downloads') {
 setStep('list')
@@ -416,7 +419,7 @@ setHasMore(true)
 setStep('loading')
 savedScrollOffset.current = 0
 listScrollRef.current?.scrollToOffset({ offset: 0, animated: false })
-webviewRef.current?.injectJavaScript(buildNovelsJS(1, status, gStates, pStates, tStates, search, sort, adult))
+webviewRef.current?.injectJavaScript(buildNovelsJS(1, status, gStates, pStates, tStates, search, sort, adult, translatedList))
 }
 const searchByTitle = (title: string) => {
 if (!title) return
@@ -465,6 +468,15 @@ setStep('list')
 return
 }
 reloadNovels(status, genreStates, platformStates, tagStates, appliedSearchQuery, novelSort)
+}
+const switchBookkorListType = (type: 'normal' | 'translated') => {
+if (type === bookkorListType) return
+setBookkorListType(type)
+const targetStatus = ['favorites', 'history', 'downloads'].includes(novelStatus) ? 'ongoing-or-hiatus' : novelStatus
+setNovelStatus(targetStatus)
+setIsAuthorSearchMode(false)
+setAuthorSearchName('')
+reloadNovels(targetStatus, genreStates, platformStates, tagStates, appliedSearchQuery, novelSort, adultFilter, type === 'translated')
 }
 const switchSort = (sort: string) => {
 if (isInertia) {
@@ -757,6 +769,7 @@ if (pendingOpenNovelRef.current && (pendingOpenNovelRef.current.sourceSiteId || 
 if (pendingStarNovelRef.current && (pendingStarNovelRef.current.sourceSiteId || 'main') !== siteId) pendingStarNovelRef.current = null
 if (pendingTitleSearchRef.current && pendingTitleSearchRef.current.siteId !== siteId) pendingTitleSearchRef.current = null
 const target = sites.find(x => x.id === siteId)
+if (target?.parser !== 'inertia') setBookkorListType('normal')
 if (opts?.searchTitle && target?.parser === 'inertia') {
 setNovelStatus('all')
 setSearchQuery(opts.searchTitle)
@@ -2534,6 +2547,27 @@ onPress={() => switchSite(x.id)}>
 )}
 {!isAuthorSearchMode && (
 <>
+{isInertia && (
+<ScrollView
+horizontal
+showsHorizontalScrollIndicator={false}
+style={[styles.tabScrollRow, isDarkMode && styles.tabContainerDark]}
+contentContainerStyle={{ paddingHorizontal: 12, gap: 6, alignItems: 'center' }}
+>
+{([
+{ label: '일반소설', value: 'normal' },
+{ label: '번역소설', value: 'translated' },
+] as const).map(tab => (
+<TouchableOpacity
+key={tab.value}
+style={[styles.tab, bookkorListType === tab.value && styles.tabActive, bookkorListType === tab.value && isDarkMode && styles.tabActiveDark]}
+onPress={() => switchBookkorListType(tab.value)}
+>
+<Text style={[styles.tabText, bookkorListType === tab.value && styles.tabTextActive]}>{tab.label}</Text>
+</TouchableOpacity>
+))}
+</ScrollView>
+)}
 <ScrollView
 horizontal
 showsHorizontalScrollIndicator={false}
@@ -2588,6 +2622,7 @@ onPress={() => setFavSort(s.value as any)}
 { label: '북마크순', value: 'bookmark' },
 { label: '조회수순', value: 'views' },
 { label: '평점순', value: 'rating' },
+{ label: '회차수순', value: 'episodes' },
 ].map(x => {
 const active = (novelSort || 'latest') === x.value
 return (

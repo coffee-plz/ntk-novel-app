@@ -7,7 +7,8 @@ genreStates: Record<string, FilterState>,
 platformStates: Record<string, FilterState>,
 adultFilter: string,
 sort: string,
-keyword: string = ''
+keyword: string = '',
+translatedList: boolean = false
 ) => {
 const parts: string[] = []
 if (keyword) parts.push(`keyword=${encodeURIComponent(keyword)}`)
@@ -43,7 +44,7 @@ parts.push(`platform=${encodeURIComponent(selectedPlatforms.join(','))}`)
 
 parts.push(`sort=${sort || 'latest'}`)
 parts.push(`page=${page}`)
-return '/?' + parts.join('&')
+return (translatedList ? '/번역소설?' : '/?') + parts.join('&')
 }
 export const makeFetchNovelsInertiaJS = (
 page: number,
@@ -52,10 +53,11 @@ genreStates: Record<string, FilterState>,
 platformStates: Record<string, FilterState>,
 adultFilter: string,
 sort: string,
-keyword: string = ''
+keyword: string = '',
+translatedList: boolean = false
 ) => {
 const url = buildInertiaListUrl(
-page, status, genreStates, platformStates, adultFilter, sort, keyword
+page, status, genreStates, platformStates, adultFilter, sort, keyword, translatedList
 )
 return `(function() {
 fetch(${JSON.stringify(url)}, { headers: { 'Accept': 'text/html' } })
