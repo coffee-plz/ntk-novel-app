@@ -141,7 +141,32 @@ var challengeText = title + ' ' + bodyText.slice(0, 2500) + ' ' + String(html ||
 var challengeSelector = !!doc.querySelector(
 'iframe[src*="challenges.cloudflare.com"], #cf-challenge-running, .cf-turnstile, input[name="cf-turnstile-response"], [id*="challenge-form"]'
 );
-var challengeDetected = challengeSelector || /just a moment|checking your browser|verify you are human|verify that you are human|security check|attention required|cloudflare|cf-chl-|turnstile|captcha/i.test(challengeText);
+
+var bookkorCaptchaSelector = !!doc.querySelector(
+'main[role="status"] #bx, main[role="status"] #im, main[role="status"] #ok, main[role="status"] button.c[aria-label], #bx #im, #bx button.c'
+);
+
+var bookkorCaptchaScript = false;
+try {
+var scripts = doc.querySelectorAll('script');
+for (var si = 0; si < scripts.length; si++) {
+var scriptText = String(scripts[si].textContent || '');
+if (scriptText.indexOf('/_pz') !== -1 || scriptText.indexOf('/_pz/v') !== -1) {
+bookkorCaptchaScript = true;
+break;
+}
+}
+} catch (e) {}
+
+var bookkorCaptchaText = /자동 수집 프로그램인지 확인하고 있습니다|칸을 모두 고른 뒤 확인을 눌러 주세요/i.test(challengeText);
+
+var bookkorCaptchaDetected =
+bookkorCaptchaSelector || (bookkorCaptchaScript && bookkorCaptchaText);
+
+var challengeDetected =
+bookkorCaptchaDetected ||
+challengeSelector ||
+/just a moment|checking your browser|verify you are human|verify that you are human|security check|attention required|cloudflare|cf-chl-|turnstile|captcha/i.test(challengeText);
 var diagnostic = {
 url: location.href,
 title: title,
