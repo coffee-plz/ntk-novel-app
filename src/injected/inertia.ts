@@ -132,8 +132,31 @@ window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'error', message: S
 export const makeFetchEpisodesInertiaJS = (slug: string) => `(function() {
 var base = '/' + encodeURIComponent(${JSON.stringify(slug)});
 function getPageObj(html) {
-var el = new DOMParser().parseFromString(html, 'text/html').querySelector('script[data-page]');
-if (!el) throw new Error('data-page 없음');
+var doc = new DOMParser().parseFromString(html, 'text/html');
+var el = doc.querySelector('script[data-page]');
+if (!el) {
+var title = String(doc.title || '');
+var bodyText = String(doc.body && (doc.body.innerText || doc.body.textContent) || '').replace(/\\s+/g, ' ').trim();
+var challengeText = title + ' ' + bodyText.slice(0, 2500) + ' ' + String(html || '').slice(0, 2500);
+var challengeSelector = !!doc.querySelector(
+'iframe[src*="challenges.cloudflare.com"], #cf-challenge-running, .cf-turnstile, input[name="cf-turnstile-response"], [id*="challenge-form"]'
+);
+var challengeDetected = challengeSelector || /just a moment|checking your browser|verify you are human|verify that you are human|security check|attention required|cloudflare|cf-chl-|turnstile|captcha/i.test(challengeText);
+var diagnostic = {
+url: location.href,
+title: title,
+bodyPreview: bodyText.slice(0, 700),
+challengeDetected: challengeDetected
+};
+if (challengeDetected) {
+window.ReactNativeWebView.postMessage(JSON.stringify({
+type: 'captchaRequired',
+diagnostic: diagnostic
+}));
+return null;
+}
+throw new Error('data-page 없음; title=' + title + '; body=' + bodyText.slice(0, 350));
+}
 return JSON.parse(el.textContent);
 }
 function mapEp(e, idx, arr) {
@@ -160,6 +183,7 @@ return r.text();
 })
 .then(function(html) {
 var page = getPageObj(html);
+if (!page) return;
 var comic = page.props && page.props.comic;
 if (!comic) throw new Error('작품 정보(comic)를 찾을 수 없음');
 return fetch(base, { headers: {

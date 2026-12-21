@@ -153,6 +153,7 @@ const [downloadOnlyEpisode, setDownloadOnlyEpisode] = useState<Episode | null>(n
 const [batchProgress, setBatchProgress] = useState<{ done: number, total: number } | null>(null)
 const [showCaptchaWebView, setShowCaptchaWebView] = useState(false)
 const [captchaPendingEpisode, setCaptchaPendingEpisode] = useState<Episode | null>(null)
+const [captchaPendingNovel, setCaptchaPendingNovel] = useState<Novel | null>(null)
 const downloadOnlyEpisodeRef = useRef<Episode | null>(null)
 const downloadInProgressRef = useRef(false)
 const downloadQueueRef = useRef<Episode[]>([])
@@ -746,6 +747,7 @@ setIsPreparingFullDownload(false)
 setIsAutoLoadingAllEpisodes(false)
 setShowCaptchaWebView(false)
 setCaptchaPendingEpisode(null)
+setCaptchaPendingNovel(null)
 setIsAuthorSearchMode(false)
 setAuthorSearchName('')
 setSelectedNovel(null)
@@ -870,6 +872,14 @@ if (msg.type === 'novels' && (!msg.data || !Array.isArray(msg.data.novels) || !N
 if (msg.type === 'episodes' && (!msg.data || !Array.isArray(msg.data.items))) return
 if (msg.type === 'episodesOlder' && (!msg.data || !Array.isArray(msg.data.items))) return
 if (msg.type === 'reader' && typeof msg.text !== 'string') return
+if (msg.type === 'captchaRequired') {
+if (step !== 'loading' || !selectedNovel || !isInertia) return
+console.log('[BOOKKOR_CAPTCHA_REQUIRED]', msg.diagnostic || {})
+setCaptchaPendingEpisode(null)
+setCaptchaPendingNovel(selectedNovel)
+setShowCaptchaWebView(true)
+return
+}
 if (msg.type === 'debug') {
 if (debugMode) openDebugModal(msg.html)
 return
@@ -1572,17 +1582,27 @@ setSupportMultipleWindows={false}
 <TouchableOpacity onPress={() => {
 setShowCaptchaWebView(false)
 setCaptchaPendingEpisode(null)
+setCaptchaPendingNovel(null)
 if (isBatchActiveRef.current) cancelBatchDownload()
 }}>
 <Text style={[styles.webviewReaderClose, isDarkMode && styles.textDark]}>✕ 취소</Text>
 </TouchableOpacity>
 <Text numberOfLines={1} style={[styles.webviewReaderTitle, isDarkMode && styles.textDark]}>
-🛡 보안 확인 후 아래 버튼을 누르세요
+🛡 북코 보안 인증을 완료한 뒤 아래 버튼을 누르세요
 </Text>
 <TouchableOpacity
 style={{ paddingHorizontal: 12, paddingVertical: 6, backgroundColor: '#007AFF', borderRadius: 14 }}
 onPress={() => {
 setShowCaptchaWebView(false)
+if (captchaPendingNovel) {
+const novel = captchaPendingNovel
+setCaptchaPendingNovel(null)
+setTimeout(() => {
+setStep('loading')
+webviewRef.current?.injectJavaScript(makeFetchEpisodesInertiaJS(novel.id))
+}, 700)
+return
+}
 if (captchaPendingEpisode) {
 if (isBatchActiveRef.current) {
 downloadQueueRef.current.unshift(captchaPendingEpisode)
@@ -1606,7 +1626,9 @@ setTimeout(() => downloadEpisodeOnly(ep), 600)
 </TouchableOpacity>
 </View>
 <WebView
-source={{ uri: captchaPendingEpisode
+source={{ uri: captchaPendingNovel
+? `${baseDomain.replace(/\/$/, '')}/${encodeURIComponent(captchaPendingNovel.id)}`
+: captchaPendingEpisode
 ? (captchaPendingEpisode.href.startsWith('http') ? captchaPendingEpisode.href : `${baseDomain}${captchaPendingEpisode.href}`)
 : baseDomain
 }}
