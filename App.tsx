@@ -105,6 +105,7 @@ const favRefreshTotalRef = useRef(0)
 const autoFavRefreshedRef = useRef(false)
 const [favRefreshProgress, setFavRefreshProgress] = useState<{ done: number, total: number } | null>(null)
 const readerUrlRef = useRef<string>('')
+const webViewPageUrlRef = useRef<string>('')
 const bodyDbgShownRef = useRef(false)
 const bodyDbgInfoRef = useRef<any>(null)
 const bkKeysRef = useRef({ kid: BOOKKOR_DEFAULT_KID, k: BOOKKOR_DEFAULT_KEY })
@@ -739,6 +740,7 @@ downloadOnlyEpisodeRef.current = null
 downloadInProgressRef.current = false
 fullLoadModeRef.current = null
 readerUrlRef.current = ''
+webViewPageUrlRef.current = ''
 fetchedRef.current = false
 pendingFavoriteRef.current = {}
 setDownloadOnlyEpisode(null)
@@ -918,6 +920,7 @@ if (step !== 'loading') return
 if (debugMode && msg.info) bodyDbgInfoRef.current = msg.info
 const fbUrl = msg.href.startsWith('http') ? msg.href : `${baseDomain}${msg.href.startsWith('/') ? '' : '/'}${msg.href}`
 readerUrlRef.current = fbUrl
+webViewPageUrlRef.current = fbUrl
 setClearCacheKey(prev => prev + 1)
 return
 }
@@ -1197,6 +1200,7 @@ switchSite(sourceSiteId, { keepStatus: novelStatus === 'history' ? 'history' : '
 return
 }
 readerUrlRef.current = ''
+webViewPageUrlRef.current = ''
 setSelectedNovel(novel)
 setStep('loading')
 setNovelDetail(null)
@@ -1254,6 +1258,7 @@ platform: e.platform || ''
 }))
 : []
 readerUrlRef.current = ''
+webViewPageUrlRef.current = ''
 setSelectedNovel(novel)
 setEpisodes(eps)
 setNovelDetail(null)
@@ -1287,6 +1292,8 @@ setEpisodes(eps)
 }
 }, [downloadedNovels])
 const goBackToList = () => {
+readerUrlRef.current = ''
+webViewPageUrlRef.current = ''
 setStep('list')
 setTimeout(() => {
 if (savedScrollOffset.current > 0) {
@@ -1306,6 +1313,7 @@ const url = episode.href.startsWith('http')
 ? episode.href
 : `${baseDomain}${episode.href.startsWith('/') ? '' : '/'}${episode.href}`
 readerUrlRef.current = url
+webViewPageUrlRef.current = url
 setClearCacheKey(prev => prev + 1)
 }
 const openReader = (episode: Episode) => {
@@ -1329,6 +1337,7 @@ setReaderChapters([])
 setReaderLoadFailed(false)
 setShowReaderUI(true)
 readerUrlRef.current = ''
+webViewPageUrlRef.current = ''
 setStep('loading')
 try {
 const siteId = selectedNovel.sourceSiteId || activeSiteId
@@ -1394,6 +1403,8 @@ startBodyLoad(next)
 }
 const finishBatchDownload = () => {
 isBatchActiveRef.current = false
+readerUrlRef.current = ''
+webViewPageUrlRef.current = ''
 const done = batchDoneRef.current
 const total = batchTotalRef.current
 const failed = batchFailedRef.current.length
@@ -1408,6 +1419,7 @@ const cancelBatchDownload = () => {
 isBatchActiveRef.current = false
 downloadQueueRef.current = []
 readerUrlRef.current = ''
+webViewPageUrlRef.current = ''
 downloadOnlyEpisodeRef.current = null
 downloadInProgressRef.current = false
 setDownloadOnlyEpisode(null)
@@ -1700,7 +1712,7 @@ style={styles.authPanelCloseBtn}
 {bootReady && <WebView
 key={clearCacheKey}
 ref={webviewRef}
-source={{ uri: readerUrlRef.current && step === 'loading' ? readerUrlRef.current : `${baseDomain}${isInertia ? '/' : '/novel'}` }}
+source={{ uri: webViewPageUrlRef.current || `${baseDomain}${isInertia ? '/' : '/novel'}` }}
 style={{ flex: 1 }}
 javaScriptEnabled={true}
 domStorageEnabled={true}
@@ -2071,7 +2083,11 @@ setShowCaptchaWebView(true)
 <Text style={styles.navButtonText}>🛡 캡챠 통과 후 재시도</Text>
 </TouchableOpacity>
 ) : null}
-<TouchableOpacity onPress={() => setStep('episodes')}>
+<TouchableOpacity onPress={() => {
+readerUrlRef.current = ''
+webViewPageUrlRef.current = ''
+setStep('episodes')
+}}>
 <Text style={[{ fontSize: 14, color: '#007AFF' }]}>← 에피소드 목록으로</Text>
 </TouchableOpacity>
 </View>
