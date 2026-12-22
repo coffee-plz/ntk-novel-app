@@ -971,6 +971,11 @@ setIsLoadingOlderEpisodes(false)
 }
 } else if (msg.type === 'reader') {
 if (msg.viaEb) {
+console.log('[BOOKKOR_BODY_RECEIVED]', {
+receivedAt: Date.now(),
+textLength: typeof msg.text === 'string' ? msg.text.length : 0,
+timing: msg.timing || null
+});
 const normPath = (u: string) => {
 let pth = (u || '').replace(/^https?:\/\/[^/]+/, '').split(/[?#]/)[0] || '/'
 try { pth = decodeURIComponent(pth) } catch (e) {}
