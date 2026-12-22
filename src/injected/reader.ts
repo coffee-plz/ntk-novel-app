@@ -82,18 +82,19 @@ function inspectBodyResponse(raw, body, text) {
 var rawText = String(raw || '');
 var html = String(body && body.html || '');
 var bodyText = String(body && body.text || '');
-var captchaHint = /자동 수집 프로그램인지 확인하고 있습니다|Automated access, scraping and AI training are not permitted/i;
-if (captchaHint.test(rawText) || captchaHint.test(html) || captchaHint.test(bodyText)) {
+if (rawText.includes('자동 수집 프로그램인지 확인하고 있습니다') ||
+rawText.includes('Automated access, scraping and AI training are not permitted')) {
 return { reason: 'captcha-marker' };
 }
-// CAPTCHA DOM 파싱은 고유한 표식이 모두 있을 때만 수행한다.
+// CAPTCHA DOM 파싱은 응답에 전용 표식이 있을 때만 수행한다.
 var doc = null;
+var domSource = html || rawText;
 var hasCaptchaDomHint =
-/id\\s*=\\s*["']bx["']/i.test(html) &&
-/id\\s*=\\s*["']ok["']/i.test(html) &&
-/role\\s*=\\s*["']status["']/i.test(html);
+(domSource.indexOf('id="bx"') !== -1 || domSource.indexOf("id='bx'") !== -1) &&
+(domSource.indexOf('id="ok"') !== -1 || domSource.indexOf("id='ok'") !== -1) &&
+(domSource.indexOf('role="status"') !== -1 || domSource.indexOf("role='status'") !== -1);
 if (hasCaptchaDomHint) {
-try { doc = new DOMParser().parseFromString(html, 'text/html'); } catch (e) {}
+try { doc = new DOMParser().parseFromString(domSource, 'text/html'); } catch (e) {}
 if (doc && doc.querySelector('main[role="status"] #bx img#im') && doc.querySelector('main[role="status"] #ok')) {
 return { reason: 'captcha-dom-marker' };
 }
