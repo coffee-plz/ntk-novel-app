@@ -71,27 +71,40 @@ if (typeof b.html === 'string') return htmlToText(b.html);
 if (typeof b.text === 'string') return b.text.trim();
 return '';
 }
-function deliver(raw) {
+function deliver(raw, timing) {
 try {
 if (window.__novelBodySent) return;
+var convertStarted = performance.now();
 var text = bodyToText((JSON.parse(raw) || {}).body);
+var convertMs = Math.round(performance.now() - convertStarted);
 if (text.length < 80) return;
 window.__novelBodySent = true;
-window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: text, viaEb: true, url: location.href }));
-} catch (e) {}
+var detail = Object.assign({}, timing || {}, { convertMs: convertMs, textLength: text.length, totalMs: Math.round(performance.now() - (timing && timing.startedAt || convertStarted)) });
+console.log('[BOOKKOR_BODY_TIMING]', JSON.stringify(detail));
+window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'reader', text: text, viaEb: true, url: location.href, timing: detail }));
+} catch (e) { console.log('[BOOKKOR_BODY_TIMING_ERROR]', String(e && e.message || e)); }
 }
 function isEb(u) { return /\\/_eb\\/\\d+/.test(String(u || '')); }
 var of = window.fetch;
 if (of) {
 window.fetch = function(input, init) {
 var url = typeof input === 'string' ? input : ((input && input.url) || '');
+var startedAt = performance.now();
 var p = of.apply(this, arguments);
 if (isEb(url)) {
 window.__ebPending = (window.__ebPending || 0) + 1;
 var dec = function() { window.__ebPending = Math.max(0, (window.__ebPending || 1) - 1); };
 p.then(function(r) {
-if (r.status !== 200) { dec(); return; }
-r.clone().text().then(function(t) { dec(); deliver(t); }).catch(dec);
+var responseAt = performance.now();
+if (r.status !== 200) {
+console.log('[BOOKKOR_BODY_TIMING]', JSON.stringify({ transport: 'fetch', status: r.status, requestMs: Math.round(responseAt - startedAt) }));
+dec(); return;
+}
+r.clone().text().then(function(t) {
+var readAt = performance.now();
+dec();
+deliver(t, { transport: 'fetch', status: r.status, requestMs: Math.round(responseAt - startedAt), responseReadMs: Math.round(readAt - responseAt), responseLength: t.length, startedAt: startedAt });
+}).catch(dec);
 }).catch(dec);
 }
 return p;
@@ -103,13 +116,18 @@ XMLHttpRequest.prototype.open = function(m, u) { this.__ebU = String(u); return 
 XMLHttpRequest.prototype.send = function(b) {
 var x = this;
 if (isEb(x.__ebU)) {
+var startedAt = performance.now();
 window.__ebPending = (window.__ebPending || 0) + 1;
 x.addEventListener('loadend', function() { window.__ebPending = Math.max(0, (window.__ebPending || 1) - 1); });
 x.addEventListener('load', function() {
-if (x.status !== 200) return;
+var responseAt = performance.now();
+if (x.status !== 200) {
+console.log('[BOOKKOR_BODY_TIMING]', JSON.stringify({ transport: 'xhr', status: x.status, requestMs: Math.round(responseAt - startedAt) }));
+return;
+}
 var t = '';
 try { t = typeof x.responseText === 'string' ? x.responseText : ''; } catch (e) {}
-deliver(t);
+deliver(t, { transport: 'xhr', status: x.status, requestMs: Math.round(responseAt - startedAt), responseReadMs: 0, responseLength: t.length, startedAt: startedAt });
 });
 }
 return os.apply(this, arguments);
