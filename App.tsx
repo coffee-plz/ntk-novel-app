@@ -1025,6 +1025,8 @@ setCaptchaPendingEpisode(ep)
 setShowCaptchaWebView(true)
 }
 }
+readerUrlRef.current = ''
+webViewPageUrlRef.current = ''
 setStep('episodes')
 }
 } else if (appendEpisodeRef.current) {
@@ -1131,9 +1133,15 @@ Alert.alert('다운로드 실패', `${ep.num} ${ep.title}\n네트워크 오류�
 setCaptchaPendingEpisode(ep)
 setShowCaptchaWebView(true)
 }
+readerUrlRef.current = ''
+webViewPageUrlRef.current = ''
 setStep('episodes')
 }
-} else if (step === 'loading') setStep('list')
+} else if (step === 'loading') {
+readerUrlRef.current = ''
+webViewPageUrlRef.current = ''
+setStep('list')
+}
 if (fullLoadModeRef.current) {
 const failedMode = fullLoadModeRef.current
 fullLoadModeRef.current = null
@@ -2032,6 +2040,7 @@ onPress={cancelBatchDownload}
 style={[styles.loadingBackBtn, isDarkMode && styles.btnDarkGrey]}
 onPress={() => {
 readerUrlRef.current = ''
+webViewPageUrlRef.current = ''
 downloadOnlyEpisodeRef.current = null
 downloadInProgressRef.current = false
 setDownloadOnlyEpisode(null)
@@ -2146,7 +2155,11 @@ style={[styles.readerText, isDarkMode && styles.readerTextDark, { fontSize: read
 )}
 {showReaderUI && !readerLoadFailed && (
 <View style={[styles.readerHeaderBar, isDarkMode && styles.readerHeaderBarDark]}>
-<TouchableOpacity style={styles.backBtn} onPress={() => setStep('episodes')}>
+<TouchableOpacity style={styles.backBtn} onPress={() => {
+readerUrlRef.current = ''
+webViewPageUrlRef.current = ''
+setStep('episodes')
+}}>
 <Text style={styles.backText}>← 목록</Text>
 </TouchableOpacity>
 <Text numberOfLines={1} style={[styles.readerHeaderTitle, isDarkMode && styles.textDark]}>
