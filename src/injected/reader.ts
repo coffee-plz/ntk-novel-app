@@ -71,12 +71,57 @@ if (typeof b.html === 'string') return htmlToText(b.html);
 if (typeof b.text === 'string') return b.text.trim();
 return '';
 }
+function notifyCaptcha(reason, detail) {
+window.ReactNativeWebView.postMessage(JSON.stringify({
+type: 'captchaRequired',
+diagnostic: Object.assign({ stage: 'eb-response', reason: reason, href: location.href }, detail || {})
+}));
+}
+function inspectBodyResponse(raw, body, text) {
+var source = String(raw || '') + '\\n' + String(body && (body.html || body.text) || '');
+var captchaHint = /자동 수집 프로그램인지 확인하고 있습니다|Automated access, scraping and AI training are not permitted/i;
+if (captchaHint.test(source)) return { reason: 'captcha-marker' };
+var doc = null;
+try { doc = new DOMParser().parseFromString(String(body && body.html || source), 'text/html'); } catch (e) {}
+if (doc && doc.querySelector('main[role="status"] #bx img#im') && doc.querySelector('main[role="status"] #ok')) {
+return { reason: 'captcha-dom-marker' };
+}
+// 북코가 본문 대신 회차 목록/다음 회차 안내를 반환하는 경우를 감지한다.
+// 문구 하나만으로 오탐하지 않도록 회차 링크 또는 회차 제목이 여러 개일 때만 CAPTCHA로 처리한다.
+var hasMoreLabel = /다음\\s*회차\\s*더\\s*보기|다음\\s*회차\\s*보기/.test(text) ||
+/다음\\s*회차\\s*더\\s*보기|다음\\s*회차\\s*보기/.test(source);
+if (hasMoreLabel) {
+var episodeLinks = 0;
+if (doc) {
+try {
+var links = doc.querySelectorAll('a[href]');
+for (var i = 0; i < links.length; i++) {
+var href = links[i].getAttribute('href') || '';
+if (/\\/\\d+-ep-\\d+|\\/[^/]+-ep-\\d+/i.test(href)) episodeLinks++;
+}
+} catch (e) {}
+}
+var episodeTitles = (String(text || '').match(/(?:^|\\n)\\s*\\d+\\s*화\\s*[^\\n]{1,100}/g) || []).length;
+if (episodeLinks >= 2 || episodeTitles >= 3) {
+return { reason: 'episode-list-instead-of-body', episodeLinks: episodeLinks, episodeTitles: episodeTitles, preview: String(text || '').slice(0, 240) };
+}
+}
+return null;
+}
 function deliver(raw, timing) {
 try {
 if (window.__novelBodySent) return;
 var convertStarted = performance.now();
-var text = bodyToText((JSON.parse(raw) || {}).body);
+var parsed = JSON.parse(raw) || {};
+var body = parsed.body || {};
+var text = bodyToText(body);
 var convertMs = Math.round(performance.now() - convertStarted);
+var invalid = inspectBodyResponse(raw, body, text);
+if (invalid) {
+console.log('[BOOKKOR_BODY_REJECTED]', JSON.stringify(invalid));
+notifyCaptcha(invalid.reason, invalid);
+return;
+}
 if (text.length < 80) return;
 window.__novelBodySent = true;
 var detail = Object.assign({}, timing || {}, { convertMs: convertMs, textLength: text.length, totalMs: Math.round(performance.now() - (timing && timing.startedAt || convertStarted)) });
