@@ -1669,13 +1669,8 @@ setSupportMultipleWindows={false}
 />
 </SafeAreaView>
 </Modal>
-<Modal
-visible={showCaptchaWebView}
-animationType="slide"
-presentationStyle="fullScreen"
-onRequestClose={() => setShowCaptchaWebView(false)}
-onShow={() => console.log('[CAPTCHA_MODAL_ON_SHOW]')}
-onDismiss={() => console.log('[CAPTCHA_MODAL_ON_DISMISS]')}
+{showCaptchaWebView && <View
+style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, zIndex: 9999, elevation: 9999, backgroundColor: isDarkMode ? '#121212' : '#FFFFFF' }}
 >
 <SafeAreaView style={{ flex: 1, backgroundColor: isDarkMode ? '#121212' : '#FFFFFF' }}>
 <View style={[styles.webviewReaderHeader, isDarkMode && styles.webviewReaderHeaderDark]}>
@@ -1747,7 +1742,7 @@ onError={({ nativeEvent }) => console.log('[CAPTCHA_WEBVIEW] error', nativeEvent
 onHttpError={({ nativeEvent }) => console.log('[CAPTCHA_WEBVIEW] httpError', nativeEvent)}
 />
 </SafeAreaView>
-</Modal>
+</View>}
 <Animated.View
 style={[
 styles.authPanel,
