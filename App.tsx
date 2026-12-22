@@ -211,6 +211,16 @@ setFavRefreshProgress({ done: 0, total: activeFavorites.length })
 processFavRefreshQueue()
 }
 useEffect(() => {
+console.log('[CAPTCHA_MODAL_STATE]', {
+visible: showCaptchaWebView,
+pendingEpisode: captchaPendingEpisode?.id ?? null,
+pendingNovel: captchaPendingNovel?.id ?? null,
+step,
+readerUrl: !!readerUrlRef.current,
+webViewUrl: !!webViewPageUrlRef.current,
+})
+}, [showCaptchaWebView, captchaPendingEpisode, captchaPendingNovel, step])
+useEffect(() => {
 if (autoFavRefreshedRef.current) return
 if (step === 'list' && novelStatus === 'favorites' && favorites.length > 0) {
 autoFavRefreshedRef.current = true
@@ -1001,6 +1011,15 @@ setCaptchaPendingEpisode(ep || null);
 setCaptchaPendingNovel(ep ? null : selectedNovel);
 setStep('reader');
 }
+console.log('[CAPTCHA_MODAL_REQUEST]', {
+source: 'episode-list-instead-of-body',
+step,
+pendingEpisode: (appendEpisodeRef.current || selectedEpisode)?.id ?? null,
+pendingNovel: selectedNovel.id,
+downloadOnly: !!downloadOnlyEpisodeRef.current,
+readerUrl: readerUrlRef.current,
+webViewUrl: webViewPageUrlRef.current,
+});
 setShowCaptchaWebView(true);
 return;
 }
@@ -1650,7 +1669,13 @@ setSupportMultipleWindows={false}
 />
 </SafeAreaView>
 </Modal>
-<Modal visible={showCaptchaWebView} animationType="slide" presentationStyle="pageSheet">
+<Modal
+visible={showCaptchaWebView}
+animationType="slide"
+presentationStyle="pageSheet"
+onShow={() => console.log('[CAPTCHA_MODAL_ON_SHOW]')}
+onDismiss={() => console.log('[CAPTCHA_MODAL_ON_DISMISS]')}
+>
 <SafeAreaView style={[{ flex: 1 }, isDarkMode && { backgroundColor: '#121212' }]}>
 <View style={[styles.webviewReaderHeader, isDarkMode && styles.webviewReaderHeaderDark]}>
 <TouchableOpacity onPress={() => {
@@ -1715,6 +1740,10 @@ cacheEnabled={true}
 originWhitelist={['*']}
 userAgent={webViewCustomUA}
 setSupportMultipleWindows={false}
+onLoadStart={({ nativeEvent }) => console.log('[CAPTCHA_WEBVIEW] loadStart', nativeEvent.url)}
+onLoadEnd={({ nativeEvent }) => console.log('[CAPTCHA_WEBVIEW] loadEnd', nativeEvent.url)}
+onError={({ nativeEvent }) => console.log('[CAPTCHA_WEBVIEW] error', nativeEvent)}
+onHttpError={({ nativeEvent }) => console.log('[CAPTCHA_WEBVIEW] httpError', nativeEvent)}
 />
 </SafeAreaView>
 </Modal>
