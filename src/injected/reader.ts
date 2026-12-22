@@ -78,30 +78,47 @@ diagnostic: Object.assign({ stage: 'eb-response', reason: reason, href: location
 }));
 }
 function inspectBodyResponse(raw, body, text) {
-var source = String(raw || '') + '\\n' + String(body && (body.html || body.text) || '');
+// 정상 본문에서는 큰 응답 문자열을 합치거나 DOMParser를 실행하지 않는다.
+var rawText = String(raw || '');
+var html = String(body && body.html || '');
+var bodyText = String(body && body.text || '');
 var captchaHint = /자동 수집 프로그램인지 확인하고 있습니다|Automated access, scraping and AI training are not permitted/i;
-if (captchaHint.test(source)) return { reason: 'captcha-marker' };
+if (captchaHint.test(rawText) || captchaHint.test(html) || captchaHint.test(bodyText)) {
+return { reason: 'captcha-marker' };
+}
+// CAPTCHA DOM 파싱은 고유한 표식이 모두 있을 때만 수행한다.
 var doc = null;
-try { doc = new DOMParser().parseFromString(String(body && body.html || source), 'text/html'); } catch (e) {}
+var hasCaptchaDomHint =
+/id\\s*=\\s*["']bx["']/i.test(html) &&
+/id\\s*=\\s*["']ok["']/i.test(html) &&
+/role\\s*=\\s*["']status["']/i.test(html);
+if (hasCaptchaDomHint) {
+try { doc = new DOMParser().parseFromString(html, 'text/html'); } catch (e) {}
 if (doc && doc.querySelector('main[role="status"] #bx img#im') && doc.querySelector('main[role="status"] #ok')) {
 return { reason: 'captcha-dom-marker' };
 }
-// 북코가 본문 대신 회차 목록/다음 회차 안내를 반환하는 경우를 감지한다.
-// 문구 하나만으로 오탐하지 않도록 회차 링크 또는 회차 제목이 여러 개일 때만 CAPTCHA로 처리한다.
-var hasMoreLabel = /다음\\s*회차\\s*더\\s*보기|다음\\s*회차\\s*보기/.test(text) ||
-/다음\\s*회차\\s*더\\s*보기|다음\\s*회차\\s*보기/.test(source);
+}
+// 회차 목록 문구가 실제 추출 텍스트에 있을 때만 제목/링크를 추가 검사한다.
+var hasMoreLabel = /다음\\s*회차\\s*더\\s*보기|다음\\s*회차\\s*보기/.test(text);
 if (hasMoreLabel) {
+var episodeTitles = (String(text || '').match(/(?:^|\\n)\\s*\\d+\\s*화\\s*[^\\n]{1,100}/g) || []).length;
 var episodeLinks = 0;
+// 제목이 충분히 검출되지 않은 경우에만 HTML을 파싱해 링크 수를 확인한다.
+if (episodeTitles < 3 && html) {
+if (!doc) {
+try { doc = new DOMParser().parseFromString(html, 'text/html'); } catch (e) {}
+}
 if (doc) {
 try {
 var links = doc.querySelectorAll('a[href]');
 for (var i = 0; i < links.length; i++) {
 var href = links[i].getAttribute('href') || '';
 if (/\\/\\d+-ep-\\d+|\\/[^/]+-ep-\\d+/i.test(href)) episodeLinks++;
+if (episodeLinks >= 2) break;
 }
 } catch (e) {}
 }
-var episodeTitles = (String(text || '').match(/(?:^|\\n)\\s*\\d+\\s*화\\s*[^\\n]{1,100}/g) || []).length;
+}
 if (episodeLinks >= 2 || episodeTitles >= 3) {
 return { reason: 'episode-list-instead-of-body', episodeLinks: episodeLinks, episodeTitles: episodeTitles, preview: String(text || '').slice(0, 240) };
 }
