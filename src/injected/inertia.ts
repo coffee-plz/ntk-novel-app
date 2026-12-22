@@ -565,6 +565,18 @@ return m ? decodeURIComponent(m[1]) : '';
 function fallback(reason, info) {
 window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'readerFallback', href: ${JSON.stringify(href)}, reason: reason, info: info || null }));
 }
+function isBookkorCaptcha(markup) {
+var doc = new DOMParser().parseFromString(String(markup || ''), 'text/html');
+var marker = /자동 수집 프로그램인지 확인하고 있습니다|Automated access, scraping and AI training are not permitted/i.test(doc.body ? doc.body.textContent : '');
+return !!(doc.querySelector('main[role="status"] #bx img#im') &&
+doc.querySelector('main[role="status"] #ok') && marker);
+}
+function notifyCaptcha(stage, status) {
+window.ReactNativeWebView.postMessage(JSON.stringify({
+type: 'captchaRequired',
+diagnostic: { stage: stage, href: ${JSON.stringify(href)}, status: status || null }
+}));
+}
 function postBody(epId, ticket, kid, key) {
 var headers = { 'Content-Type': 'application/json', 'Accept': 'application/json, text/plain, */*', 'X-Requested-With': 'XMLHttpRequest' };
 var xs = xsrf();
@@ -591,6 +603,7 @@ return k && id ? { kid: id[1], k: k[1] } : null;
 fetch(${JSON.stringify(href)}, { headers: { 'Accept': 'text/html' }, credentials: 'same-origin' })
 .then(function(r) { return r.text(); })
 .then(function(html) {
+if (isBookkorCaptcha(html)) { notifyCaptcha('episode-html'); return; }
 var doc = new DOMParser().parseFromString(html, 'text/html');
 var el = doc.querySelector('script[data-page]');
 var props = null;
@@ -605,6 +618,7 @@ var inlineText = bodyToText(props && props.episode && props.episode.body);
 if (inlineText.length >= 80) { done(inlineText); return; }
 if (!epId || !ticket) { fallback('no-ticket', info); return; }
 return postBody(epId, ticket, KID, KEY).then(function(res) {
+if (isBookkorCaptcha(res.text)) { notifyCaptcha('episode-body', res.status); return; }
 var text = parseResult(res);
 if (text.length >= 80) { done(text); return; }
 info.status = res.status;
@@ -613,6 +627,7 @@ if (res.status !== 409 && res.status !== 419) { fallback('eb-short:' + text.leng
 return refreshKeys(html).then(function(nk) {
 if (!nk || (nk.kid === KID && nk.k === KEY)) { info.keysChanged = false; fallback('eb-rejected', info); return; }
 return postBody(epId, ticket, nk.kid, nk.k).then(function(res2) {
+if (isBookkorCaptcha(res2.text)) { notifyCaptcha('episode-body-retry', res2.status); return; }
 var text2 = parseResult(res2);
 if (text2.length >= 80) {
 window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'bkKeys', kid: nk.kid, k: nk.k }));
