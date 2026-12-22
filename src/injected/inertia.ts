@@ -566,8 +566,12 @@ function fallback(reason, info) {
 window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'readerFallback', href: ${JSON.stringify(href)}, reason: reason, info: info || null }));
 }
 function isBookkorCaptcha(markup) {
-var doc = new DOMParser().parseFromString(String(markup || ''), 'text/html');
-var marker = /자동 수집 프로그램인지 확인하고 있습니다|Automated access, scraping and AI training are not permitted/i.test(doc.body ? doc.body.textContent : '');
+var html = String(markup || '');
+var captchaHint = /자동 수집 프로그램인지 확인하고 있습니다|Automated access, scraping and AI training are not permitted/i;
+// CAPTCHA 안내 문구가 없으면 DOM 파싱을 생략한다.
+if (!captchaHint.test(html)) return false;
+var doc = new DOMParser().parseFromString(html, 'text/html');
+var marker = captchaHint.test(doc.body ? doc.body.textContent : '');
 return !!(doc.querySelector('main[role="status"] #bx img#im') &&
 doc.querySelector('main[role="status"] #ok') && marker);
 }
