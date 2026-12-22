@@ -973,6 +973,37 @@ setTimeout(() => runBatchDownloadConfirm(), 60)
 setIsLoadingOlderEpisodes(false)
 }
 } else if (msg.type === 'reader') {
+// 북코가 본문 대신 "다음 회차 더 보기"와 회차 제목 목록을 반환하는 경우
+// EB 가로채기뿐 아니라 일반 reader 추출 경로에서도 인증을 요청한다.
+const rejectedEpisodeList = /다음\\s*회차\\s*더\\s*보기|다음\\s*회차\\s*보기/.test(msg.text) &&
+/(?:^|\\n)\\s*\\d+\\s*화\\s*[^\\n]{1,100}/.test(msg.text);
+if (isInertia && step === 'loading' && selectedNovel && rejectedEpisodeList) {
+console.log('[BOOKKOR_BODY_REJECTED]', {
+reason: 'episode-list-instead-of-body',
+textLength: msg.text.length,
+preview: msg.text.slice(0, 240)
+});
+if (downloadOnlyEpisodeRef.current) {
+const ep = downloadOnlyEpisodeRef.current;
+downloadInProgressRef.current = false;
+downloadOnlyEpisodeRef.current = null;
+setDownloadOnlyEpisode(null);
+if (isBatchActiveRef.current) {
+if (!batchFailedRef.current.some(item => item.id === ep.id)) batchFailedRef.current.push(ep);
+batchDoneRef.current += 1;
+setBatchProgress({ done: batchDoneRef.current, total: batchTotalRef.current });
+}
+setCaptchaPendingEpisode(ep);
+setCaptchaPendingNovel(null);
+} else {
+const ep = appendEpisodeRef.current || selectedEpisode;
+setCaptchaPendingEpisode(ep || null);
+setCaptchaPendingNovel(ep ? null : selectedNovel);
+setStep('reader');
+}
+setShowCaptchaWebView(true);
+return;
+}
 if (msg.viaEb) {
 console.log('[BOOKKOR_BODY_RECEIVED]', {
 receivedAt: Date.now(),
