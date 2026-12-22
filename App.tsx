@@ -985,7 +985,10 @@ setIsLoadingOlderEpisodes(false)
 } else if (msg.type === 'reader') {
 // 북코가 본문 대신 "다음 회차 더 보기"와 회차 제목 목록을 반환하는 경우
 // EB 가로채기뿐 아니라 일반 reader 추출 경로에서도 인증을 요청한다.
-const rejectedEpisodeList = /다음\s*회차\s*더\s*보기|다음\s*회차\s*보기/.test(msg.text) &&
+// 일반 본문 대부분에는 '다음'이 없으므로 값싼 선행 검사로 정규식 검색을 건너뛴다.
+const hasMoreLabel = msg.text.includes('다음') &&
+/다음\s*회차\s*더\s*보기|다음\s*회차\s*보기/.test(msg.text);
+const rejectedEpisodeList = hasMoreLabel &&
 /(?:^|\n)\s*\d+\s*화\s*[^\n]{1,100}/.test(msg.text);
 if (isInertia && step === 'loading' && selectedNovel && rejectedEpisodeList) {
 console.log('[BOOKKOR_BODY_REJECTED]', {
