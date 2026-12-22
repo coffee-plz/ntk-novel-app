@@ -1672,11 +1672,12 @@ setSupportMultipleWindows={false}
 <Modal
 visible={showCaptchaWebView}
 animationType="slide"
-presentationStyle="pageSheet"
+presentationStyle="fullScreen"
+onRequestClose={() => setShowCaptchaWebView(false)}
 onShow={() => console.log('[CAPTCHA_MODAL_ON_SHOW]')}
 onDismiss={() => console.log('[CAPTCHA_MODAL_ON_DISMISS]')}
 >
-<SafeAreaView style={[{ flex: 1 }, isDarkMode && { backgroundColor: '#121212' }]}>
+<SafeAreaView style={{ flex: 1, backgroundColor: isDarkMode ? '#121212' : '#FFFFFF' }}>
 <View style={[styles.webviewReaderHeader, isDarkMode && styles.webviewReaderHeaderDark]}>
 <TouchableOpacity onPress={() => {
 setShowCaptchaWebView(false)
