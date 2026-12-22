@@ -118,6 +118,7 @@ var text = bodyToText(body);
 var convertMs = Math.round(performance.now() - convertStarted);
 var invalid = inspectBodyResponse(raw, body, text);
 if (invalid) {
+window.__novelBodySent = true;
 console.log('[BOOKKOR_BODY_REJECTED]', JSON.stringify(invalid));
 notifyCaptcha(invalid.reason, invalid);
 return;
