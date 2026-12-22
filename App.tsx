@@ -875,8 +875,26 @@ if (msg.type === 'reader' && typeof msg.text !== 'string') return
 if (msg.type === 'captchaRequired') {
 if (step !== 'loading' || !selectedNovel || !isInertia) return
 console.log('[BOOKKOR_CAPTCHA_REQUIRED]', msg.diagnostic || {})
+if (downloadOnlyEpisodeRef.current) {
+const ep = downloadOnlyEpisodeRef.current
+downloadInProgressRef.current = false
+downloadOnlyEpisodeRef.current = null
+setDownloadOnlyEpisode(null)
+if (isBatchActiveRef.current) {
+batchDoneRef.current += 1
+if (!batchFailedRef.current.some(item => item.id === ep.id)) batchFailedRef.current.push(ep)
+setBatchProgress({ done: batchDoneRef.current, total: batchTotalRef.current })
+}
+setCaptchaPendingEpisode(ep)
+setCaptchaPendingNovel(null)
+} else if (selectedEpisode) {
+setStep('reader')
+setCaptchaPendingEpisode(selectedEpisode)
+setCaptchaPendingNovel(null)
+} else {
 setCaptchaPendingEpisode(null)
 setCaptchaPendingNovel(selectedNovel)
+}
 setShowCaptchaWebView(true)
 return
 }
