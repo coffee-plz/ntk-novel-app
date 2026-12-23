@@ -9,3 +9,7 @@ eas update --channel preview --message "프리뷰 테스트 업데이트"
 eas update --branch production --message "클로드 수정"
 
 이건 프로덕션 채널
+
+git pull --rebase origin feature/unified-favorites-2026-12-19
+
+최신 코드 받아오기.
