@@ -63,8 +63,27 @@ return `(function() {
 fetch(${JSON.stringify(url)}, { headers: { 'Accept': 'text/html' } })
 .then(function(r) { return r.text(); })
 .then(function(html) {
-var el = new DOMParser().parseFromString(html, 'text/html').querySelector('script[data-page]');
+var doc = new DOMParser().parseFromString(html, 'text/html');
+var el = doc.querySelector('script[data-page]');
 var props = JSON.parse(el.textContent).props;
+function getBookkorPlatform(slug) {
+var expected = '/' + encodeURIComponent(String(slug || ''));
+var links = doc.querySelectorAll('a[href]');
+for (var li = 0; li < links.length; li++) {
+var href = links[li].getAttribute('href') || '';
+if (href !== expected && href.indexOf(expected + '?') !== 0 && href.indexOf(expected + '#') !== 0) continue;
+var node = links[li];
+for (var depth = 0; node && depth < 8; depth++, node = node.parentElement) {
+var badge = null;
+try { badge = node.querySelector('[class*="left-1.5"][class*="absolute"] span[title]'); } catch (e) {}
+if (badge) {
+var label = String(badge.getAttribute('title') || badge.textContent || '').trim();
+if (label) return label;
+}
+}
+}
+return '';
+}
 var pg = props.comics;
 if (!pg || !Array.isArray(pg.data)) {
 window.ReactNativeWebView.postMessage(JSON.stringify({
@@ -102,6 +121,7 @@ var le = it.latest_episode || {};
 var lastEp = String(it.last_ep || '');
 var epm = lastEp.match(/(\\d+)\\s*화/) || lastEp.match(/(\\d+)/);
 var episodeCount = epm ? parseInt(epm[1], 10) : (Number(le.sort) || Number(it.episodes_count) || 0);
+var platform = getBookkorPlatform(it.slug) || String(it.platform || it.platform_name || '').trim();
 return {
   id: it.slug || '',
   title: it.title || '',
@@ -112,7 +132,7 @@ return {
   genre: genres.join(', '),
   badges: badges,
   thumbnailUrl: th,
-  platform: '',
+  platform: platform,
   paid: '',
   updatedAt: String(it.updated_at || le.published_at || '')
 };
