@@ -1047,6 +1047,21 @@ if (!readerUrlRef.current || step !== 'loading' || normPath(readerUrlRef.current
 console.log('[reader] /_eb 가로채기로 본문 수신')
 }
 readerUrlRef.current = ''
+if (fromCaptchaWebView && captchaPendingEpisode && msg.text && msg.text !== '본문을 불러오지 못했습니다.' && selectedNovel &&
+(isBatchActiveRef.current || (step === 'loading' && !appendEpisodeRef.current))) {
+const ep = captchaPendingEpisode
+saveEpisodeToDownload(selectedNovel, ep, msg.text)
+if (isBatchActiveRef.current) {
+batchFailedRef.current = batchFailedRef.current.filter(item => item.id !== ep.id)
+setBatchProgress({ done: batchDoneRef.current, total: batchTotalRef.current })
+setTimeout(() => processBatchQueue(), batchGap())
+} else {
+Alert.alert('다운로드 완료', `${ep.num} ${ep.title}\n저장되었습니다.`)
+webViewPageUrlRef.current = ''
+setStep('episodes')
+}
+return
+}
 if (downloadOnlyEpisodeRef.current) {
 if (!downloadInProgressRef.current) return
 downloadInProgressRef.current = false
