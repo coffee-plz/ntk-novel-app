@@ -1054,7 +1054,6 @@ saveEpisodeToDownload(selectedNovel, ep, msg.text)
 if (isBatchActiveRef.current) {
 batchFailedRef.current = batchFailedRef.current.filter(item => item.id !== ep.id)
 setBatchProgress({ done: batchDoneRef.current, total: batchTotalRef.current })
-setTimeout(() => processBatchQueue(), batchGap())
 } else {
 Alert.alert('다운로드 완료', `${ep.num} ${ep.title}\n저장되었습니다.`)
 webViewPageUrlRef.current = ''
@@ -1719,6 +1718,7 @@ if (captchaBodyReceivedRef.current) {
 setShowCaptchaWebView(false)
 setCaptchaPendingEpisode(null)
 setCaptchaPendingNovel(null)
+if (isBatchActiveRef.current) setTimeout(() => processBatchQueue(), 600)
 return
 }
 setShowCaptchaWebView(false)
@@ -1778,7 +1778,7 @@ console.log('[CAPTCHA_WEBVIEW] loadEnd', nativeEvent.url)
 if (captchaPendingEpisode && !captchaPendingNovel) {
 setTimeout(() => captchaWebviewRef.current?.injectJavaScript(EXTRACT_OPENED_SHADOW_JS), 150)
 }
-}
+}}
 onError={({ nativeEvent }) => console.log('[CAPTCHA_WEBVIEW] error', nativeEvent)}
 onHttpError={({ nativeEvent }) => console.log('[CAPTCHA_WEBVIEW] httpError', nativeEvent)}
 />
