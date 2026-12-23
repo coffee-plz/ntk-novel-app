@@ -237,6 +237,15 @@ true;
 `
 export const EXTRACT_OPENED_SHADOW_JS = `
 (function() {
+function reportCaptchaDiagnostic(stage, detail) {
+try {
+if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'captchaDiagnostic', stage: stage, detail: detail || {}, url: location.href }));
+}
+} catch (e) {}
+}
+reportCaptchaDiagnostic('extract-start', { readyState: document.readyState, bodyTextLength: (document.body && (document.body.innerText || document.body.textContent) || '').length });
+console.log('[CAPTCHA_EXTRACT_START]', location.href);
 // 같은 페이지에 중복 주입되면 이전 인스턴스를 먼저 정리한다(타이머/Observer 누수 방지).
 if (window.__novelExtractorDispose) { try { window.__novelExtractorDispose(); } catch (e) {} }
 var maxWaitMs = 10000;
@@ -336,6 +345,7 @@ attachShadowPatched: !!Element.prototype.__novelAttachShadowPatched
 }, null, 2)
 }));
 }
+reportCaptchaDiagnostic('reader-message-sending', { textLength: text ? text.trim().length : 0 });
 window.ReactNativeWebView.postMessage(JSON.stringify({
 type: 'reader',
 text: text && text.trim().length > 10 ? text.trim() : '본문을 불러오지 못했습니다.'
@@ -406,8 +416,21 @@ scanning = true;
 checkCount++;
 try {
 if (hasReaderContext()) {
+if (!window.__captchaExtractContextReported) {
+window.__captchaExtractContextReported = true;
+var capturedForReport = window.__novelCapturedShadowRoots || [];
+reportCaptchaDiagnostic('reader-context-found', {
+capturedShadowRootCount: capturedForReport.length,
+documentReaderSelectors: !!document.querySelector('#novel_content, article.novel-viewer, .novel-epub-rendered'),
+bodyTextLength: (document.body && (document.body.innerText || document.body.textContent) || '').length
+});
+}
 observeCapturedRoots();
 var text = getBestText();
+if (!window.__captchaExtractResultReported) {
+window.__captchaExtractResultReported = true;
+reportCaptchaDiagnostic('first-extraction-result', { textLength: text.length, minLength: minLength, checkCount: checkCount });
+}
 if (text.length > minLength) {
 var now = Date.now();
 if (text !== lastText) {
@@ -430,7 +453,18 @@ if (resText && resText.length > minLength) sendReader(resText);
 .catch(function(e) {});
 }
 }
-} catch (e) {}
+} catch (e) {
+reportCaptchaDiagnostic('scan-error', { error: String(e && e.message || e), checkCount: checkCount });
+}
+if (!hasReaderContext() && !window.__captchaExtractNoContextReported) {
+window.__captchaExtractNoContextReported = true;
+reportCaptchaDiagnostic('reader-context-not-found', {
+readyState: document.readyState,
+bodyTextLength: (document.body && (document.body.innerText || document.body.textContent) || '').length,
+capturedShadowRootCount: (window.__novelCapturedShadowRoots || []).length,
+checkCount: checkCount
+});
+}
 scanning = false;
 }
 function scheduleScan() {
