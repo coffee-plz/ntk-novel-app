@@ -867,21 +867,32 @@ Alert.alert("초기화 완료", "보안인증을 다시 시작합니다.")
 const onMessage = (event: any, fromCaptchaWebView: boolean = false) => {
 try {
 const messageUrl = event?.nativeEvent?.url
-if (typeof messageUrl !== 'string' || !messageUrl) return
+let msg: any = null
+try {
+msg = JSON.parse(event?.nativeEvent?.data || '')
+} catch (parseError) {
+if (fromCaptchaWebView) console.log('[CAPTCHA_MESSAGE_PARSE_ERROR]', { url: messageUrl || null, error: String(parseError) })
+return
+}
+if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return
+if (fromCaptchaWebView) console.log('[CAPTCHA_MESSAGE_RECEIVED]', { type: msg.type, url: messageUrl || null, textLength: typeof msg.text === 'string' ? msg.text.length : undefined, stage: msg.stage || undefined })
+if (typeof messageUrl !== 'string' || !messageUrl) {
+if (fromCaptchaWebView) console.log('[CAPTCHA_MESSAGE_URL_MISSING]', { type: msg.type })
+return
+}
 let messageOrigin = ''
 let activeOrigin = ''
 try {
 messageOrigin = new URL(messageUrl).origin
 activeOrigin = new URL(baseDomain).origin
 } catch (e) {
+if (fromCaptchaWebView) console.log('[CAPTCHA_MESSAGE_URL_INVALID]', { messageUrl: String(messageUrl) })
 return
 }
 if (!messageOrigin || !sameSiteOrigin(messageOrigin, activeOrigin)) {
-console.log('[MSG_DROPPED]', { messageOrigin, activeOrigin })
+console.log(fromCaptchaWebView ? '[CAPTCHA_MESSAGE_DROPPED]' : '[MSG_DROPPED]', { messageOrigin, activeOrigin, type: msg.type })
 return
 }
-const msg = JSON.parse(event.nativeEvent.data)
-if (!msg || typeof msg !== 'object' || typeof msg.type !== 'string') return
 if (msg.type === 'novels' && (!msg.data || !Array.isArray(msg.data.novels) || !Number.isInteger(msg.page))) return
 if (msg.type === 'episodes' && (!msg.data || !Array.isArray(msg.data.items))) return
 if (msg.type === 'episodesOlder' && (!msg.data || !Array.isArray(msg.data.items))) return
@@ -916,7 +927,12 @@ setCaptchaPendingNovel(selectedNovel)
 setShowCaptchaWebView(true)
 return
 }
+if (msg.type === 'captchaDiagnostic') {
+if (fromCaptchaWebView) console.log('[CAPTCHA_EXTRACT_DIAGNOSTIC]', msg)
+return
+}
 if (msg.type === 'debug') {
+if (fromCaptchaWebView) console.log('[CAPTCHA_EXTRACT_DEBUG]', msg.html)
 if (debugMode) openDebugModal(msg.html)
 return
 }
@@ -1776,7 +1792,11 @@ onLoadStart={({ nativeEvent }) => console.log('[CAPTCHA_WEBVIEW] loadStart', nat
 onLoadEnd={({ nativeEvent }) => {
 console.log('[CAPTCHA_WEBVIEW] loadEnd', nativeEvent.url)
 if (captchaPendingEpisode && !captchaPendingNovel) {
-setTimeout(() => captchaWebviewRef.current?.injectJavaScript(EXTRACT_OPENED_SHADOW_JS), 150)
+console.log('[CAPTCHA_EXTRACT_INJECT_REQUEST]', { url: nativeEvent.url, delayMs: 150 })
+setTimeout(() => {
+console.log('[CAPTCHA_EXTRACT_INJECT_CALL]', { url: nativeEvent.url, hasWebView: !!captchaWebviewRef.current })
+captchaWebviewRef.current?.injectJavaScript(EXTRACT_OPENED_SHADOW_JS)
+}, 150)
 }
 }}
 onError={({ nativeEvent }) => console.log('[CAPTCHA_WEBVIEW] error', nativeEvent)}
