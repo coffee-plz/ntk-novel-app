@@ -30,6 +30,7 @@ const APP_T0 = Date.now()
 export default function App() {
 const webviewRef = useRef<any>(null)
 const readerWebviewRef = useRef<any>(null)
+const captchaWebviewRef = useRef<any>(null)
 const readerScrollRef = useRef<any>(null)
 const readingPositionSaveTimerRef = useRef<any>(null)
 const [step, setStep] = useState<'auth' | 'list' | 'loading' | 'episodes' | 'reader'>('auth')
@@ -155,6 +156,7 @@ const [batchProgress, setBatchProgress] = useState<{ done: number, total: number
 const [showCaptchaWebView, setShowCaptchaWebView] = useState(false)
 const [captchaPendingEpisode, setCaptchaPendingEpisode] = useState<Episode | null>(null)
 const [captchaPendingNovel, setCaptchaPendingNovel] = useState<Novel | null>(null)
+const captchaBodyReceivedRef = useRef(false)
 const downloadOnlyEpisodeRef = useRef<Episode | null>(null)
 const downloadInProgressRef = useRef(false)
 const downloadQueueRef = useRef<Episode[]>([])
@@ -862,7 +864,7 @@ Alert.alert("초기화 완료", "보안인증을 다시 시작합니다.")
 ]
 )
 }
-const onMessage = (event: any) => {
+const onMessage = (event: any, fromCaptchaWebView: boolean = false) => {
 try {
 const messageUrl = event?.nativeEvent?.url
 if (typeof messageUrl !== 'string' || !messageUrl) return
@@ -884,6 +886,10 @@ if (msg.type === 'novels' && (!msg.data || !Array.isArray(msg.data.novels) || !N
 if (msg.type === 'episodes' && (!msg.data || !Array.isArray(msg.data.items))) return
 if (msg.type === 'episodesOlder' && (!msg.data || !Array.isArray(msg.data.items))) return
 if (msg.type === 'reader' && typeof msg.text !== 'string') return
+if (msg.type === 'reader' && fromCaptchaWebView && captchaPendingEpisode && msg.text && msg.text !== '본문을 불러오지 못했습니다.') {
+captchaBodyReceivedRef.current = true
+console.log('[CAPTCHA_WEBVIEW_BODY_RECEIVED]', { episodeId: captchaPendingEpisode.id, textLength: msg.text.length })
+}
 if (msg.type === 'captchaRequired') {
 if (step !== 'loading' || !selectedNovel || !isInertia) return
 console.log('[BOOKKOR_CAPTCHA_REQUIRED]', msg.diagnostic || {})
@@ -1580,6 +1586,9 @@ console.log('Scroll error', e)
 }
 }
 }
+useEffect(() => {
+if (showCaptchaWebView) captchaBodyReceivedRef.current = false
+}, [showCaptchaWebView])
 const currentEpIndex = selectedEpisode ? episodes.findIndex(ep => ep.id === selectedEpisode.id) : -1
 const hasPrev = currentEpIndex < episodes.length - 1 && currentEpIndex !== -1
 const hasNext = currentEpIndex > 0
@@ -1691,6 +1700,12 @@ if (isBatchActiveRef.current) cancelBatchDownload()
 <TouchableOpacity
 style={{ paddingHorizontal: 12, paddingVertical: 6, backgroundColor: '#007AFF', borderRadius: 14 }}
 onPress={() => {
+if (captchaBodyReceivedRef.current) {
+setShowCaptchaWebView(false)
+setCaptchaPendingEpisode(null)
+setCaptchaPendingNovel(null)
+return
+}
 setShowCaptchaWebView(false)
 if (captchaPendingNovel) {
 const novel = captchaPendingNovel
@@ -1724,6 +1739,7 @@ setTimeout(() => downloadEpisodeOnly(ep), 600)
 </TouchableOpacity>
 </View>
 <WebView
+ref={captchaWebviewRef}
 source={{ uri: captchaPendingNovel
 ? `${baseDomain.replace(/\/$/, '')}/${encodeURIComponent(captchaPendingNovel.id)}`
 : captchaPendingEpisode
@@ -1739,8 +1755,15 @@ cacheEnabled={true}
 originWhitelist={['*']}
 userAgent={webViewCustomUA}
 setSupportMultipleWindows={false}
+injectedJavaScriptBeforeContentLoaded={INJECTED_BEFORE_CONTENT(false, false)}
+onMessage={(event) => onMessage(event, true)}
 onLoadStart={({ nativeEvent }) => console.log('[CAPTCHA_WEBVIEW] loadStart', nativeEvent.url)}
-onLoadEnd={({ nativeEvent }) => console.log('[CAPTCHA_WEBVIEW] loadEnd', nativeEvent.url)}
+onLoadEnd={({ nativeEvent }) => {
+console.log('[CAPTCHA_WEBVIEW] loadEnd', nativeEvent.url)
+if (captchaPendingEpisode && !captchaPendingNovel) {
+setTimeout(() => captchaWebviewRef.current?.injectJavaScript(EXTRACT_OPENED_SHADOW_JS), 150)
+}
+}
 onError={({ nativeEvent }) => console.log('[CAPTCHA_WEBVIEW] error', nativeEvent)}
 onHttpError={({ nativeEvent }) => console.log('[CAPTCHA_WEBVIEW] httpError', nativeEvent)}
 />
