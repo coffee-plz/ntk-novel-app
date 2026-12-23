@@ -2995,6 +2995,11 @@ ua={webViewCustomUA}
 style={StyleSheet.absoluteFill}
 />
 ) : null}
+{item.platform ? (
+<View pointerEvents="none" style={{ position: 'absolute', top: 5, left: 5, right: 5, zIndex: 2, alignItems: 'flex-start' }}>
+<Text numberOfLines={1} style={{ maxWidth: '100%', overflow: 'hidden', borderRadius: 3, backgroundColor: 'rgba(0,0,0,0.65)', paddingHorizontal: 6, paddingVertical: 3, color: '#fff', fontSize: 10, lineHeight: 12, fontWeight: '700' }}>{item.platform}</Text>
+</View>
+) : null}
 {((item.badges && item.badges.length > 0) || isCompleted) && (
 <View style={{ position: 'absolute', top: 5, right: 5, alignItems: 'flex-end', gap: 3 }}>
 {(item.badges || []).map((badge: string) => (
